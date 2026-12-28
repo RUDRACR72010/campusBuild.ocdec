@@ -168,59 +168,107 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
             </span>
           </div>
 
-          {/* Animated floating project cards */}
+          {/* Animated hero: project collage on Log in, live building Profile Card on Sign up */}
           <div className="relative mt-2 h-[126px] w-full">
-            <motion.div
-              animate={{
-                y: [0, -5, 0],
-                rotate: mode === 'signup' ? -10 : -7,
-                x: mode === 'signup' ? -8 : 0,
-              }}
-              transition={{
-                y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut' },
-                rotate: { type: 'spring', stiffness: 220, damping: 20 },
-                x: { type: 'spring', stiffness: 220, damping: 20 },
-              }}
-              className="absolute left-[4%] top-4 w-[108px] overflow-hidden rounded-xl bg-white p-1 shadow-xl"
-            >
-              <img src={pCampusMap} alt="" className="h-[66px] w-full rounded-lg object-cover" />
-              <div className="px-1 py-1 text-[8.5px] font-bold text-slate-800 truncate">Campus Map</div>
-            </motion.div>
+            <AnimatePresence mode="wait">
+              {mode === 'signup' ? (
+                <motion.div
+                  key="live-card"
+                  initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -12, scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+                  className="mx-auto mt-1 w-full max-w-[300px] rounded-2xl bg-white/95 p-3 shadow-2xl backdrop-blur-md"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <motion.div
+                      animate={{ scale: name.trim() ? [1, 1.08, 1] : 1 }}
+                      transition={{ duration: 0.25 }}
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[13px] font-bold text-white shadow"
+                      style={{ background: 'linear-gradient(135deg, #2563EB, #0f172a)' }}
+                    >
+                      {(name.trim().split(/\s+/).filter(Boolean).map((p) => p[0]!.toUpperCase()).slice(0, 2).join('')) || 'CB'}
+                    </motion.div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13.5px] font-bold text-slate-900">
+                        {name.trim() || 'Your Name'}
+                      </div>
+                      <div className="truncate text-[11px] font-medium text-blue-600">
+                        @{username.trim() || (email.split('@')[0]?.replace(/[^a-z0-9._]/gi, '').toLowerCase() || 'you')}
+                        {college.trim() ? ` · ${college.trim()}` : ''}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[9.5px] font-bold text-emerald-700 shrink-0">
+                      {step === 'details' ? '1/3' : step === 'verify' ? '2/3' : '3/3'}
+                    </span>
+                  </div>
 
-            <motion.div
-              animate={{
-                y: [0, -7, 0],
-                rotate: mode === 'signup' ? 9 : 6,
-                x: mode === 'signup' ? 8 : 0,
-              }}
-              transition={{
-                y: { duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 0.4 },
-                rotate: { type: 'spring', stiffness: 220, damping: 20 },
-                x: { type: 'spring', stiffness: 220, damping: 20 },
-              }}
-              className="absolute right-[4%] top-2 w-[108px] overflow-hidden rounded-xl bg-white p-1 shadow-xl"
-            >
-              <img src={pHackathon} alt="" className="h-[66px] w-full rounded-lg object-cover" />
-              <div className="px-1 py-1 text-[8.5px] font-bold text-slate-800 truncate">Hackathon Hub</div>
-            </motion.div>
+                  {/* Animated skills pills */}
+                  <div className="mt-2.5 flex flex-wrap gap-1">
+                    {skills.slice(0, 4).map((sk) => (
+                      <motion.span
+                        key={sk}
+                        initial={{ scale: 0.6, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+                        className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700"
+                      >
+                        {sk}
+                      </motion.span>
+                    ))}
+                  </div>
 
-            <motion.div
-              animate={{
-                y: [0, -6, 0],
-                rotate: mode === 'signup' ? 2 : -1.5,
-                scale: mode === 'signup' ? 1.04 : 1,
-              }}
-              transition={{
-                y: { duration: 3.9, repeat: Infinity, ease: 'easeInOut', delay: 0.2 },
-                rotate: { type: 'spring', stiffness: 220, damping: 20 },
-                scale: { type: 'spring', stiffness: 220, damping: 20 },
-              }}
-              className="absolute left-1/2 top-7 w-[124px] -translate-x-1/2 overflow-hidden rounded-xl bg-white p-1 shadow-2xl"
-              style={{ zIndex: 2 }}
-            >
-              <img src={pAiStudy} alt="" className="h-[74px] w-full rounded-lg object-cover" />
-              <div className="px-1.5 py-1 text-[9px] font-bold text-slate-900 truncate">AI Study Buddy</div>
-            </motion.div>
+                  {/* Animated step progress bar */}
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <motion.div
+                      animate={{
+                        width: step === 'details' ? '33%' : step === 'verify' ? '66%' : '100%',
+                      }}
+                      transition={{ type: 'spring', stiffness: 220, damping: 26 }}
+                      className="h-full rounded-full"
+                      style={{ background: 'linear-gradient(90deg, #3b82f6, #2563eb)' }}
+                    />
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="collage"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.22 }}
+                  className="relative h-full w-full"
+                >
+                  <motion.div
+                    animate={{ y: [0, -5, 0], rotate: -7 }}
+                    transition={{ y: { duration: 4.2, repeat: Infinity, ease: 'easeInOut' } }}
+                    className="absolute left-[4%] top-4 w-[108px] overflow-hidden rounded-xl bg-white p-1 shadow-xl"
+                  >
+                    <img src={pCampusMap} alt="" className="h-[66px] w-full rounded-lg object-cover" />
+                    <div className="px-1 py-1 text-[8.5px] font-bold text-slate-800 truncate">Campus Map</div>
+                  </motion.div>
+
+                  <motion.div
+                    animate={{ y: [0, -7, 0], rotate: 6 }}
+                    transition={{ y: { duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 0.4 } }}
+                    className="absolute right-[4%] top-2 w-[108px] overflow-hidden rounded-xl bg-white p-1 shadow-xl"
+                  >
+                    <img src={pHackathon} alt="" className="h-[66px] w-full rounded-lg object-cover" />
+                    <div className="px-1 py-1 text-[8.5px] font-bold text-slate-800 truncate">Hackathon Hub</div>
+                  </motion.div>
+
+                  <motion.div
+                    animate={{ y: [0, -6, 0], rotate: -1.5 }}
+                    transition={{ y: { duration: 3.9, repeat: Infinity, ease: 'easeInOut', delay: 0.2 } }}
+                    className="absolute left-1/2 top-7 w-[124px] -translate-x-1/2 overflow-hidden rounded-xl bg-white p-1 shadow-2xl"
+                    style={{ zIndex: 2 }}
+                  >
+                    <img src={pAiStudy} alt="" className="h-[74px] w-full rounded-lg object-cover" />
+                    <div className="px-1.5 py-1 text-[9px] font-bold text-slate-900 truncate">AI Study Buddy</div>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
