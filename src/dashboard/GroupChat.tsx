@@ -1,0 +1,1072 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import type { AccountResult } from '../signup-flow-web/useSignupFlow'
+import { PROJECT_COVERS, type ChatGroup, type ChatMember, type ChatMessage, type TeammateItem } from './data'
+import {
+  DoubleCheckIcon,
+  InfoIcon,
+  LinkIcon,
+  PlusIcon,
+  ReplyIcon,
+  SearchIcon,
+  SendIcon,
+  SmileIcon,
+  TrashIcon,
+  UserPlusIcon,
+  XIcon,
+} from './icons'
+
+const EMOJIS = ['🚀', '🔥', '👍', '❤️', '😂', '✅', '💻', '🎯', '👏', '🤝', '⚡', '🎉', '💡', '🙌']
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '🚀']
+
+const NAME_COLORS = ['#2563EB', '#059669', '#D97706', '#7C3AED', '#DC2626', '#0284C7']
+const colorFor = (name: string) => {
+  let sum = 0
+  for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i)
+  return NAME_COLORS[sum % NAME_COLORS.length]!
+}
+
+const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+type ChatFilter = 'all' | 'unread' | 'groups' | 'direct'
+
+interface GroupChatProps {
+  user: AccountResult
+  contacts: TeammateItem[]
+  groups: ChatGroup[]
+  activeGroupId: string
+  onSelectGroup: (id: string) => void
+  onSendMessage: (groupId: string, msg: ChatMessage) => void
+  onUpdateGroup: (groupId: string, updater: (g: ChatGroup) => ChatGroup) => void
+  onCreateGroup: (group: ChatGroup) => void
+  onAddContact: (contact: TeammateItem) => void
+  onNotify: (msg: string) => void
+}
+
+export function GroupChat({
+  user,
+  contacts,
+  groups,
+  activeGroupId,
+  onSelectGroup,
+  onSendMessage,
+  onUpdateGroup,
+  onCreateGroup,
+  onAddContact,
+  onNotify,
+}: GroupChatProps) {
+  const [filter, setFilter] = useState('')
+  const [chatTab, setChatTab] = useState<ChatFilter>('all')
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
+  const [draft, setDraft] = useState('')
+  const [showEmoji, setShowEmoji] = useState(false)
+  const [showInfo, setShowInfo] = useState(false)
+  const [showMsgSearch, setShowMsgSearch] = useState(false)
+  const [msgQuery, setMsgQuery] = useState('')
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null)
+  const [typingGroupId, setTypingGroupId] = useState<string | null>(null)
+
+  // Modals
+  const [showNewGroup, setShowNewGroup] = useState(false)
+  const [showAddPeople, setShowAddPeople] = useState(false)
+  const [showAddMember, setShowAddMember] = useState(false)
+
+  // New group state
+  const [newName, setNewName] = useState('')
+  const [newDesc, setNewDesc] = useState('')
+  const [pickedIds, setPickedIds] = useState<string[]>(['t1', 't3'])
+
+  // Add person form state
+  const [personName, setPersonName] = useState('')
+  const [personCollege, setPersonCollege] = useState('')
+  const [personSkill, setPersonSkill] = useState('Frontend')
+
+  const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const activeGroup = groups.find((g) => g.id === activeGroupId) ?? groups[0]
+
+  const filteredGroups = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    return groups.filter((g) => {
+      if (chatTab === 'unread' && g.unread === 0) return false
+      if (chatTab === 'groups' && g.isDirect) return false
+      if (chatTab === 'direct' && !g.isDirect) return false
+      if (!q) return true
+      return (
+        g.name.toLowerCase().includes(q) ||
+        g.messages.some((m) => m.text.toLowerCase().includes(q)) ||
+        g.members.some((m) => m.name.toLowerCase().includes(q))
+      )
+    })
+  }, [groups, filter, chatTab])
+
+  const visibleMessages = useMemo(() => {
+    if (!activeGroup) return []
+    const q = msgQuery.trim().toLowerCase()
+    if (!q) return activeGroup.messages
+    return activeGroup.messages.filter((m) => !m.deleted && m.text.toLowerCase().includes(q))
+  }, [activeGroup, msgQuery])
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [activeGroup?.id, activeGroup?.messages.length, typingGroupId])
+
+  const send = (customText?: string) => {
+    const text = (customText ?? draft).trim()
+    if (!text || !activeGroup) return
+    const targetId = activeGroup.id
+    const myMsg: ChatMessage = {
+      id: `me-${Date.now()}`,
+      senderName: user.name,
+      senderCollege: user.college || 'Student',
+      senderAvatar: user.photo,
+      text,
+      time: nowTime(),
+      isMe: true,
+      read: true,
+      replyTo: replyingTo
+        ? { id: replyingTo.id, senderName: replyingTo.isMe ? 'You' : replyingTo.senderName, text: replyingTo.text }
+        : undefined,
+    }
+    onSendMessage(targetId, myMsg)
+    if (!customText) setDraft('')
+    setShowEmoji(false)
+    setReplyingTo(null)
+
+    const replier = activeGroup.members.find((m) => m.name !== user.name)
+    if (replier) {
+      setTypingGroupId(targetId)
+      window.setTimeout(() => {
+        setTypingGroupId((cur) => (cur === targetId ? null : cur))
+        const replies = [
+          'Sounds great! Let’s sync on GitHub later today.',
+          'Got it 👍 I’ll update my part and share a preview link.',
+          'Nice idea! I can take care of this sprint task.',
+          'Agreed — moving this forward! 🚀',
+        ]
+        onSendMessage(targetId, {
+          id: `r-${Date.now()}`,
+          senderName: replier.name,
+          senderCollege: replier.college,
+          senderAvatar: replier.avatar,
+          text: replies[Math.floor(Math.random() * replies.length)]!,
+          time: nowTime(),
+        })
+      }, 1500)
+    }
+  }
+
+  const toggleReaction = (msgId: string, emoji: string) => {
+    if (!activeGroup) return
+    onUpdateGroup(activeGroup.id, (g) => ({
+      ...g,
+      messages: g.messages.map((m) => {
+        if (m.id !== msgId) return m
+        const cur = m.reactions?.[emoji] ?? []
+        const has = cur.includes(user.name)
+        const nextList = has ? cur.filter((x) => x !== user.name) : [...cur, user.name]
+        const nextReactions = { ...(m.reactions ?? {}) }
+        if (nextList.length === 0) delete nextReactions[emoji]
+        else nextReactions[emoji] = nextList
+        return { ...m, reactions: nextReactions }
+      }),
+    }))
+  }
+
+  const deleteMessage = (msgId: string) => {
+    if (!activeGroup) return
+    onUpdateGroup(activeGroup.id, (g) => ({
+      ...g,
+      messages: g.messages.map((m) =>
+        m.id === msgId ? { ...m, deleted: true, text: 'This message was deleted', reactions: undefined } : m,
+      ),
+    }))
+  }
+
+  const createGroup = () => {
+    if (newName.trim().length < 2 || pickedIds.length === 0) return
+    const selected = contacts.filter((t) => pickedIds.includes(t.id))
+    const newGroup: ChatGroup = {
+      id: `grp-${Date.now()}`,
+      name: newName.trim(),
+      subtitle: `${selected.length + 1} members · Cross-college`,
+      description: newDesc.trim() || 'Cross-college student project group.',
+      avatar: PROJECT_COVERS[groups.length % PROJECT_COVERS.length]!,
+      unread: 0,
+      isDirect: false,
+      members: [
+        { id: 'me', name: user.name, college: user.college || 'Your College', role: 'Admin', avatar: user.photo, online: true, isAdmin: true },
+        ...selected.map((t) => ({ id: t.id, name: t.name, college: t.college, role: t.skills[0] || 'Builder', avatar: t.avatar, online: true })),
+      ],
+      messages: [
+        {
+          id: `sys-${Date.now()}`,
+          senderName: 'System',
+          senderCollege: '',
+          senderAvatar: null,
+          text: `You created group "${newName.trim()}" with ${selected.length} member${selected.length > 1 ? 's' : ''}`,
+          time: nowTime(),
+          system: true,
+        },
+        {
+          id: `hi-${Date.now() + 1}`,
+          senderName: selected[0]!.name,
+          senderCollege: selected[0]!.college,
+          senderAvatar: selected[0]!.avatar,
+          text: `Hey ${user.name.split(' ')[0]}! Excited to collaborate on "${newName.trim()}" 🚀`,
+          time: nowTime(),
+        },
+      ],
+    }
+    onCreateGroup(newGroup)
+    onSelectGroup(newGroup.id)
+    setMobileView('chat')
+    setNewName('')
+    setNewDesc('')
+    setShowNewGroup(false)
+    onNotify(`Group "${newGroup.name}" created`)
+  }
+
+  const startDirectChat = (person: TeammateItem) => {
+    const existing = groups.find((g) => g.isDirect && g.members.some((m) => m.name === person.name))
+    if (existing) {
+      onSelectGroup(existing.id)
+      setMobileView('chat')
+      setShowAddPeople(false)
+      return
+    }
+    const dm: ChatGroup = {
+      id: `dm-${person.id}-${Date.now()}`,
+      name: person.name,
+      subtitle: `${person.college} · ${person.skills[0] || 'Student'}`,
+      avatar: person.avatar,
+      unread: 0,
+      isDirect: true,
+      members: [
+        { id: 'me', name: user.name, college: user.college || 'Your College', role: 'You', avatar: user.photo, online: true },
+        { id: person.id, name: person.name, college: person.college, role: person.skills[0] || 'Builder', avatar: person.avatar, online: true },
+      ],
+      messages: [
+        {
+          id: `sys-${Date.now()}`,
+          senderName: 'System',
+          senderCollege: '',
+          senderAvatar: null,
+          text: `Direct chat started with ${person.name} (${person.college})`,
+          time: nowTime(),
+          system: true,
+        },
+      ],
+    }
+    onCreateGroup(dm)
+    onSelectGroup(dm.id)
+    setMobileView('chat')
+    setShowAddPeople(false)
+    onNotify(`Started chat with ${person.name}`)
+  }
+
+  const addNewPerson = () => {
+    if (personName.trim().length < 2 || personCollege.trim().length < 2) return
+    const handle = personName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '.')
+    const newContact: TeammateItem = {
+      id: `c-${Date.now()}`,
+      name: personName.trim(),
+      handle,
+      college: personCollege.trim(),
+      year: 'Student',
+      avatar: '',
+      skills: [personSkill],
+      bio: `Student at ${personCollege.trim()} · ${personSkill}`,
+      projects: 1,
+      availability: 'Open to team up',
+    }
+    onAddContact(newContact)
+    setPersonName('')
+    setPersonCollege('')
+    onNotify(`${newContact.name} added to your contacts`)
+  }
+
+  const addMemberToActiveGroup = (person: TeammateItem) => {
+    if (!activeGroup) return
+    if (activeGroup.members.some((m) => m.name === person.name)) return
+    const member: ChatMember = {
+      id: person.id,
+      name: person.name,
+      college: person.college,
+      role: person.skills[0] || 'Builder',
+      avatar: person.avatar || null,
+      online: true,
+    }
+    onUpdateGroup(activeGroup.id, (g) => {
+      const nextMembers = [...g.members, member]
+      return {
+        ...g,
+        members: nextMembers,
+        subtitle: `${nextMembers.length} members · Cross-college`,
+        messages: [
+          ...g.messages,
+          {
+            id: `sys-${Date.now()}`,
+            senderName: 'System',
+            senderCollege: '',
+            senderAvatar: null,
+            text: `You added ${person.name} (${person.college}) to the group`,
+            time: nowTime(),
+            system: true,
+          },
+        ],
+      }
+    })
+    onNotify(`Added ${person.name} to ${activeGroup.name}`)
+  }
+
+  const removeMemberFromActiveGroup = (name: string) => {
+    if (!activeGroup) return
+    onUpdateGroup(activeGroup.id, (g) => {
+      const nextMembers = g.members.filter((m) => m.name !== name)
+      return {
+        ...g,
+        members: nextMembers,
+        subtitle: `${nextMembers.length} members · Cross-college`,
+        messages: [
+          ...g.messages,
+          {
+            id: `sys-${Date.now()}`,
+            senderName: 'System',
+            senderCollege: '',
+            senderAvatar: null,
+            text: `You removed ${name} from the group`,
+            time: nowTime(),
+            system: true,
+          },
+        ],
+      }
+    })
+  }
+
+  const candidatesForGroup = useMemo(() => {
+    if (!activeGroup) return contacts
+    return contacts.filter((c) => !activeGroup.members.some((m) => m.name === c.name))
+  }, [contacts, activeGroup])
+
+  return (
+    <div className="cb-chat-shell" data-mobile-view={mobileView}>
+      {/* Left: Chat list */}
+      <div className="cb-chat-list">
+        <div className="p-3.5 border-b" style={{ borderColor: 'var(--cb-line)' }}>
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <span className="su-display text-[15.5px] font-bold">Chats</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold cursor-pointer border"
+                style={{ borderColor: 'var(--cb-line-2)', color: 'var(--cb-ink)' }}
+                onClick={() => setShowAddPeople(true)}
+                title="Add people / New direct chat"
+              >
+                <UserPlusIcon size={13} /> Add
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold cursor-pointer"
+                style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}
+                onClick={() => setShowNewGroup(true)}
+                title="Create new group"
+              >
+                <PlusIcon size={13} /> Group
+              </button>
+            </div>
+          </div>
+
+          <label className="cb-search" style={{ width: '100%', height: 35 }}>
+            <SearchIcon size={14} />
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search chats or messages…" />
+          </label>
+
+          <div className="mt-2.5 flex items-center gap-1.5">
+            {(['all', 'unread', 'groups', 'direct'] as ChatFilter[]).map((f) => (
+              <button
+                key={f}
+                type="button"
+                className="cb-chat-filter capitalize"
+                data-on={chatTab === f ? '' : undefined}
+                onClick={() => setChatTab(f)}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {filteredGroups.map((g) => {
+            const active = activeGroup?.id === g.id
+            const last = g.messages[g.messages.length - 1]
+            return (
+              <button
+                key={g.id}
+                type="button"
+                className="cb-chat-item"
+                data-active={active ? '' : undefined}
+                onClick={() => {
+                  onSelectGroup(g.id)
+                  setMobileView('chat')
+                  setReplyingTo(null)
+                }}
+              >
+                {g.avatar ? (
+                  <img src={g.avatar} alt={g.name} className="size-11 rounded-full object-cover shrink-0" />
+                ) : (
+                  <span className="grid size-11 rounded-full place-items-center bg-blue-600 text-sm font-bold text-white shrink-0">
+                    {g.name[0]?.toUpperCase()}
+                  </span>
+                )}
+                <div className="min-w-0 flex-1 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--cb-ink)' }}>
+                      {g.name}
+                    </span>
+                    <span className="text-[11px] shrink-0" style={{ color: g.unread ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}>
+                      {last?.time ?? ''}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-2">
+                    <span className="truncate text-[12px]" style={{ color: 'var(--cb-ink-2)' }}>
+                      {last
+                        ? last.system
+                          ? last.text
+                          : `${last.isMe ? 'You: ' : g.isDirect ? '' : `${last.senderName.split(' ')[0]}: `}${last.text}`
+                        : 'No messages yet'}
+                    </span>
+                    {g.unread > 0 && (
+                      <span
+                        className="grid min-w-[19px] h-[19px] px-1 place-items-center rounded-full text-[10.5px] font-bold text-white shrink-0"
+                        style={{ background: 'var(--cb-accent)' }}
+                      >
+                        {g.unread}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            )
+          })}
+          {filteredGroups.length === 0 && (
+            <div className="p-6 text-center text-[12.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+              No chats found. Click <b>+ Add</b> or <b>+ Group</b> above to start one.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Middle: Active conversation */}
+      {activeGroup && (
+        <div className="cb-chat-main">
+          <div className="cb-chat-header">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                className="cb-chat-back hover:bg-slate-100"
+                onClick={() => setMobileView('list')}
+                aria-label="Back to chats"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+              <div className="flex items-center gap-2.5 min-w-0 cursor-pointer" onClick={() => setShowInfo(true)}>
+              {activeGroup.avatar ? (
+                <img src={activeGroup.avatar} alt={activeGroup.name} className="size-10 rounded-full object-cover shrink-0" />
+              ) : (
+                <span className="grid size-10 rounded-full place-items-center bg-blue-600 text-sm font-bold text-white shrink-0">
+                  {activeGroup.name[0]?.toUpperCase()}
+                </span>
+              )}
+              <div className="min-w-0">
+                <div className="su-display truncate text-[15px] font-bold">{activeGroup.name}</div>
+                <div className="truncate text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                  {activeGroup.isDirect
+                    ? activeGroup.subtitle
+                    : activeGroup.members.map((m) => m.name.split(' ')[0]).join(', ')}
+                </div>
+              </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {showMsgSearch && (
+                <input
+                  className="cb-input"
+                  style={{ height: 32, width: 170, fontSize: 12.5, padding: '0 10px' }}
+                  placeholder="Find in chat…"
+                  value={msgQuery}
+                  onChange={(e) => setMsgQuery(e.target.value)}
+                  autoFocus
+                />
+              )}
+              <button
+                type="button"
+                className="cb-btn-ghost"
+                style={{ height: 34, width: 34, padding: 0 }}
+                onClick={() => {
+                  setShowMsgSearch((s) => !s)
+                  setMsgQuery('')
+                }}
+                title="Search messages"
+              >
+                <SearchIcon size={15} />
+              </button>
+              {!activeGroup.isDirect && (
+                <button
+                  type="button"
+                  className="cb-btn-ghost"
+                  style={{ height: 34, padding: '0 10px' }}
+                  onClick={() => setShowAddMember(true)}
+                  title="Add member to group"
+                >
+                  <UserPlusIcon size={15} />
+                  <span className="cb-hide-mobile text-[12px]">Add member</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="cb-btn-ghost"
+                style={{ height: 34, padding: '0 10px' }}
+                onClick={() => setShowInfo((s) => !s)}
+                aria-label="Group info"
+              >
+                <InfoIcon size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="cb-chat-messages">
+            <div className="flex justify-center mb-3">
+              <span className="cb-sys-pill">Today</span>
+            </div>
+
+            {visibleMessages.map((m) => {
+              if (m.system) {
+                return (
+                  <div key={m.id} className="flex justify-center my-2.5">
+                    <span className="cb-sys-pill">{m.text}</span>
+                  </div>
+                )
+              }
+              return (
+                <motion.div
+                  key={m.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className={`cb-msg-row ${m.isMe ? 'cb-msg-row--me flex justify-end' : 'cb-msg-row--them flex justify-start'} mb-3`}
+                >
+                  <div className="relative flex flex-col">
+                    {!m.deleted && (
+                      <div className="cb-msg-actions">
+                        {QUICK_REACTIONS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            className="cb-msg-act-btn"
+                            onClick={() => toggleReaction(m.id, em)}
+                            title={`React ${em}`}
+                          >
+                            {em}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="cb-msg-act-btn"
+                          onClick={() => {
+                            setReplyingTo(m)
+                            inputRef.current?.focus()
+                          }}
+                          title="Reply"
+                        >
+                          <ReplyIcon size={13} />
+                        </button>
+                        {m.isMe && (
+                          <button
+                            type="button"
+                            className="cb-msg-act-btn"
+                            onClick={() => deleteMessage(m.id)}
+                            title="Delete"
+                          >
+                            <TrashIcon size={13} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className={`cb-bubble ${m.isMe ? 'cb-bubble--me' : 'cb-bubble--them'}`}>
+                      {!m.isMe && !activeGroup.isDirect && (
+                        <div className="mb-0.5 flex items-center gap-1.5 text-[11.5px] font-semibold">
+                          <span style={{ color: colorFor(m.senderName) }}>{m.senderName}</span>
+                          <span style={{ color: 'var(--cb-ink-3)', fontWeight: 500 }}>· {m.senderCollege}</span>
+                        </div>
+                      )}
+                      {m.replyTo && !m.deleted && (
+                        <div className="cb-reply-quote">
+                          <div className="font-semibold opacity-90">{m.replyTo.senderName}</div>
+                          <div className="truncate opacity-75">{m.replyTo.text}</div>
+                        </div>
+                      )}
+                      <div
+                        className={`text-[13.5px] leading-snug whitespace-pre-wrap ${m.deleted ? 'italic opacity-65' : ''}`}
+                      >
+                        {m.text}
+                      </div>
+                      <div
+                        className={`mt-1 flex items-center justify-end gap-1 text-[10.5px] ${m.isMe ? 'text-blue-100' : 'text-slate-400'}`}
+                      >
+                        <span>{m.time}</span>
+                        {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#bae6fd' : '#e2e8f0'} />}
+                      </div>
+                    </div>
+
+                    {m.reactions && Object.keys(m.reactions).length > 0 && (
+                      <div className={`cb-reactions ${m.isMe ? 'justify-end' : 'justify-start'}`}>
+                        {Object.entries(m.reactions).map(([em, users]) => (
+                          <button
+                            key={em}
+                            type="button"
+                            className="cb-reaction-pill"
+                            onClick={() => toggleReaction(m.id, em)}
+                          >
+                            <span>{em}</span>
+                            <span>{users.length}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )
+            })}
+
+            {typingGroupId === activeGroup.id && (
+              <div className="flex justify-start mb-2">
+                <div className="cb-bubble cb-bubble--them py-2 px-3.5 text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                  {activeGroup.members.find((m) => m.name !== user.name)?.name.split(' ')[0]} is typing…
+                </div>
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+
+          {/* Reply preview bar */}
+          <AnimatePresence>
+            {replyingTo && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="cb-reply-bar"
+              >
+                <div className="min-w-0 flex-1 border-l-[3px] border-[#2563EB] pl-2.5">
+                  <div className="text-[11.5px] font-semibold text-[#2563EB]">
+                    Replying to {replyingTo.isMe ? 'yourself' : replyingTo.senderName}
+                  </div>
+                  <div className="truncate text-[12.5px]" style={{ color: 'var(--cb-ink-2)' }}>
+                    {replyingTo.text}
+                  </div>
+                </div>
+                <button type="button" className="cursor-pointer text-slate-400 hover:text-slate-700" onClick={() => setReplyingTo(null)}>
+                  <XIcon size={16} />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="relative cb-chat-inputbar">
+            <AnimatePresence>
+              {showEmoji && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  className="absolute bottom-[68px] left-4 flex flex-wrap gap-1.5 w-[262px] p-2.5 rounded-2xl bg-white border shadow-xl z-20"
+                  style={{ borderColor: 'var(--cb-line)' }}
+                >
+                  {EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      className="grid size-8 place-items-center rounded-lg text-[18px] hover:bg-slate-100 cursor-pointer"
+                      onClick={() => setDraft((d) => d + em)}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <button
+              type="button"
+              className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
+              onClick={() => setShowEmoji((e) => !e)}
+              title="Emoji picker"
+            >
+              <SmileIcon size={20} />
+            </button>
+            <button
+              type="button"
+              className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
+              onClick={() => send('📎 Shared project repo: https://github.com/campusbuild/project')}
+              title="Share project link"
+            >
+              <LinkIcon size={18} />
+            </button>
+
+            <input
+              ref={inputRef}
+              className="cb-input"
+              style={{ borderRadius: 999, height: 42, padding: '0 16px' }}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && send()}
+              placeholder={`Message ${activeGroup.name}…`}
+            />
+
+            <button
+              type="button"
+              className="cb-btn-primary shrink-0"
+              style={{ width: 42, height: 42, padding: 0, borderRadius: '50%' }}
+              onClick={() => send()}
+              aria-label="Send message"
+            >
+              <SendIcon size={17} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Right drawer: Group Info & Member Management */}
+      <AnimatePresence>
+        {showInfo && activeGroup && (
+          <motion.aside
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 276, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="cb-chat-info"
+          >
+            <div className="flex items-center justify-between p-4 border-b" style={{ borderColor: 'var(--cb-line)' }}>
+              <span className="su-display text-[14.5px] font-bold">
+                {activeGroup.isDirect ? 'Contact Info' : 'Group Info'}
+              </span>
+              <button type="button" className="cursor-pointer text-slate-400 hover:text-slate-700" onClick={() => setShowInfo(false)}>
+                <XIcon size={16} />
+              </button>
+            </div>
+            <div className="p-4 text-center border-b" style={{ borderColor: 'var(--cb-line)' }}>
+              {activeGroup.avatar ? (
+                <img src={activeGroup.avatar} alt={activeGroup.name} className="mx-auto size-16 rounded-2xl object-cover shadow-sm" />
+              ) : (
+                <span className="mx-auto grid size-16 rounded-2xl place-items-center bg-blue-600 text-xl font-bold text-white">
+                  {activeGroup.name[0]?.toUpperCase()}
+                </span>
+              )}
+              <div className="su-display mt-2.5 text-[15.5px] font-bold">{activeGroup.name}</div>
+              <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                {activeGroup.subtitle}
+              </div>
+              {activeGroup.description && (
+                <p className="mt-2 text-[12px] leading-relaxed" style={{ color: 'var(--cb-ink-2)' }}>
+                  {activeGroup.description}
+                </p>
+              )}
+            </div>
+
+            <div className="p-3.5 space-y-2.5 overflow-y-auto flex-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em]" style={{ color: 'var(--cb-ink-3)' }}>
+                  Members ({activeGroup.members.length})
+                </span>
+                {!activeGroup.isDirect && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#2563EB] cursor-pointer"
+                    onClick={() => setShowAddMember(true)}
+                  >
+                    <UserPlusIcon size={13} /> Add
+                  </button>
+                )}
+              </div>
+
+              {activeGroup.members.map((m) => (
+                <div key={m.name} className="flex items-center gap-2.5 group">
+                  <div className="relative shrink-0">
+                    {m.avatar ? (
+                      <img src={m.avatar} alt={m.name} className="size-9 rounded-full object-cover" />
+                    ) : (
+                      <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                        {m.name[0]?.toUpperCase()}
+                      </span>
+                    )}
+                    {m.online && <span className="absolute right-0 bottom-0 size-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[13px] font-semibold">{m.name}</span>
+                      {m.isAdmin && (
+                        <span className="rounded px-1.5 py-0.5 text-[9.5px] font-bold" style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}>
+                          Admin
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-[11px]" style={{ color: 'var(--cb-ink-3)' }}>
+                      {m.role} · {m.college}
+                    </div>
+                  </div>
+                  {!activeGroup.isDirect && m.name !== user.name && !m.isAdmin && (
+                    <button
+                      type="button"
+                      className="text-[11px] font-semibold text-red-500 opacity-0 group-hover:opacity-100 cursor-pointer"
+                      onClick={() => removeMemberFromActiveGroup(m.name)}
+                      title="Remove member"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Add People / Start Direct Chat */}
+      <AnimatePresence>
+        {showAddPeople && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowAddPeople(false)}>
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 460 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="su-display text-[18px] font-bold">Add People & Start Chat</h3>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={() => setShowAddPeople(false)}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+
+              <div className="rounded-xl p-3.5 mb-4 border" style={{ background: 'var(--cb-field)', borderColor: 'var(--cb-line)' }}>
+                <div className="text-[12px] font-semibold mb-2" style={{ color: 'var(--cb-ink-2)' }}>
+                  Add a new student contact
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input className="cb-input" placeholder="Full name" value={personName} onChange={(e) => setPersonName(e.target.value)} />
+                  <input className="cb-input" placeholder="College" value={personCollege} onChange={(e) => setPersonCollege(e.target.value)} />
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <select className="cb-input" value={personSkill} onChange={(e) => setPersonSkill(e.target.value)}>
+                    <option>Frontend</option>
+                    <option>Backend</option>
+                    <option>Full Stack</option>
+                    <option>UI/UX</option>
+                    <option>AI / ML</option>
+                    <option>App Dev</option>
+                    <option>DevOps</option>
+                  </select>
+                  <button type="button" className="cb-btn-primary" onClick={addNewPerson}>
+                    <UserPlusIcon size={15} /> Add
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-[12px] font-semibold mb-2" style={{ color: 'var(--cb-ink-2)' }}>
+                Message someone ({contacts.length})
+              </div>
+              <div className="space-y-2 max-h-[220px] overflow-y-auto">
+                {contacts.map((person) => (
+                  <button
+                    key={person.id}
+                    type="button"
+                    onClick={() => startDirectChat(person)}
+                    className="flex w-full items-center gap-3 rounded-xl p-2 border hover:bg-slate-50 cursor-pointer"
+                    style={{ borderColor: 'var(--cb-line)' }}
+                  >
+                    {person.avatar ? (
+                      <img src={person.avatar} alt={person.name} className="size-9 rounded-full object-cover" />
+                    ) : (
+                      <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                        {person.name[0]?.toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1 text-left">
+                      <div className="text-[13.5px] font-semibold truncate">{person.name}</div>
+                      <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                        {person.college} · {person.skills.join(', ')}
+                      </div>
+                    </div>
+                    <span className="text-[12px] font-semibold text-[#2563EB]">Chat →</span>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Add Member to Existing Group */}
+      <AnimatePresence>
+        {showAddMember && activeGroup && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowAddMember(false)}>
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 420 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="su-display text-[18px] font-bold">Add to {activeGroup.name}</h3>
+                  <p className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                    Pick a student from your contacts to add to this group.
+                  </p>
+                </div>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={() => setShowAddMember(false)}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+              {candidatesForGroup.length === 0 ? (
+                <div className="py-6 text-center text-[13px]" style={{ color: 'var(--cb-ink-3)' }}>
+                  Everyone in your contacts is already in this group!
+                  <button
+                    type="button"
+                    className="block mx-auto mt-2 font-semibold text-[#2563EB] cursor-pointer"
+                    onClick={() => {
+                      setShowAddMember(false)
+                      setShowAddPeople(true)
+                    }}
+                  >
+                    + Add a new person first
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[260px] overflow-y-auto">
+                  {candidatesForGroup.map((person) => (
+                    <div
+                      key={person.id}
+                      className="flex items-center gap-3 rounded-xl p-2 border"
+                      style={{ borderColor: 'var(--cb-line)' }}
+                    >
+                      {person.avatar ? (
+                        <img src={person.avatar} alt={person.name} className="size-9 rounded-full object-cover" />
+                      ) : (
+                        <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                          {person.name[0]?.toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-semibold truncate">{person.name}</div>
+                        <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                          {person.college} · {person.skills[0]}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="cb-btn-primary"
+                        style={{ height: 32, padding: '0 12px', fontSize: 12 }}
+                        onClick={() => addMemberToActiveGroup(person)}
+                      >
+                        Add
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Create New Group */}
+      <AnimatePresence>
+        {showNewGroup && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowNewGroup(false)}>
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 440 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="su-display text-[18px] font-bold">Create Project Group</h3>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={() => setShowNewGroup(false)}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+              <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                Group Name
+              </label>
+              <input className="cb-input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g., Campus Carpool Team" />
+              <label className="block text-[12px] font-semibold mt-3 mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                Description (optional)
+              </label>
+              <input className="cb-input" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="What are you building together?" />
+
+              <label className="block text-[12px] font-semibold mt-4 mb-2" style={{ color: 'var(--cb-ink-2)' }}>
+                Select Members ({pickedIds.length} picked)
+              </label>
+              <div className="space-y-2 max-h-[200px] overflow-y-auto">
+                {contacts.map((t) => {
+                  const on = pickedIds.includes(t.id)
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setPickedIds((prev) => (on ? prev.filter((x) => x !== t.id) : [...prev, t.id]))}
+                      className="flex w-full items-center gap-3 rounded-xl p-2 border cursor-pointer"
+                      style={{
+                        borderColor: on ? 'var(--cb-accent)' : 'var(--cb-line)',
+                        background: on ? 'rgba(37,99,235,0.06)' : '#fff',
+                      }}
+                    >
+                      {t.avatar ? (
+                        <img src={t.avatar} alt={t.name} className="size-9 rounded-full object-cover" />
+                      ) : (
+                        <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white">
+                          {t.name[0]?.toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="text-[13px] font-semibold truncate">{t.name}</div>
+                        <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                          {t.college} · {t.skills[0]}
+                        </div>
+                      </div>
+                      <span className="text-[12px] font-bold" style={{ color: on ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}>
+                        {on ? 'Added' : '+ Add'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" className="cb-btn-ghost" onClick={() => setShowNewGroup(false)}>
+                  Cancel
+                </button>
+                <button type="button" className="cb-btn-primary" onClick={createGroup}>
+                  Create Group
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
