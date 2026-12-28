@@ -898,8 +898,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.96 }}
                   transition={{ duration: 0.14 }}
-                  className="cb-profile-menu"
-                  style={{ width: 290, right: 0 }}
+                  className="cb-profile-menu !fixed !left-3 !right-3 !top-[74px] !w-auto sm:!absolute sm:!left-auto sm:!right-0 sm:!top-[calc(100%+10px)] sm:!w-[290px]"
                 >
                   <div className="px-3 py-2 border-b mb-1 flex items-center justify-between" style={{ borderColor: 'var(--cb-line)' }}>
                     <span className="text-[13px] font-semibold">Notifications</span>
