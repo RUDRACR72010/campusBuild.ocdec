@@ -71,6 +71,18 @@ export interface ProjectItem {
   stage: 'Idea' | 'Building' | 'Prototype'
   timeline: string
   isMine?: boolean
+  githubUrl?: string
+  figmaUrl?: string
+  demoUrl?: string
+}
+
+export interface ProjectTaskItem {
+  id: string
+  projectId: string
+  title: string
+  status: 'todo' | 'in_progress' | 'done'
+  assigneeName: string
+  createdAt: string
 }
 
 export interface TeammateItem {

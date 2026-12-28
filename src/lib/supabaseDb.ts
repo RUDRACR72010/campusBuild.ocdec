@@ -1,0 +1,771 @@
+/**
+ * Real-world Supabase data layer for CampusBuild.
+ * Handles:
+ *  - Real student profiles directory
+ *  - Real projects & join request workflow (send / withdraw / accept / decline)
+ *  - Real team invites
+ *  - Real conversations, group chats, DMs, and persisted messages
+ */
+import type { ChatGroup, ChatMember, ChatMessage, ProjectItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
+import { isSupabaseConfigured, loadToken, supabaseFetchUser } from './supabaseAuth'
+
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? ''
+const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? ''
+
+export interface ProfileRow {
+  id: string
+  email?: string | null
+  name: string
+  username?: string | null
+  college: string
+  skills: string[]
+  bio: string
+  github_url: string
+  avatar_url?: string | null
+  availability?: string | null
+}
+
+export interface IncomingJoinRequest {
+  id: string
+  projectId: string
+  userId: string
+  note: string
+  status: 'pending' | 'accepted' | 'declined'
+  createdAt: string
+  applicantName: string
+  applicantCollege: string
+  applicantHandle: string
+  applicantAvatar: string | null
+  applicantSkills: string[]
+}
+
+interface ProjectRow {
+  id: string
+  owner_id?: string | null
+  title: string
+  summary: string
+  description: string
+  image?: string | null
+  college: string
+  owner_name: string
+  owner_handle: string
+  owner_avatar?: string | null
+  owner_skills?: string[] | null
+  looking_for?: string[] | null
+  team_slots?: TeamSlot[] | null
+  members_count: number
+  max_members: number
+  stage: 'Idea' | 'Building' | 'Prototype'
+  timeline: string
+  github_url?: string | null
+  figma_url?: string | null
+  demo_url?: string | null
+}
+
+export interface MessageRow {
+  id: string
+  conversation_id: string
+  sender_id: string | null
+  sender_name: string
+  sender_college: string
+  sender_avatar: string | null
+  text: string
+  reply_to_id: string | null
+  reply_to_sender: string | null
+  reply_to_text: string | null
+  reactions: Record<string, string[]> | null
+  deleted: boolean
+  is_system: boolean
+  created_at: string
+}
+
+interface ConversationRow {
+  id: string
+  project_id: string | null
+  name: string
+  subtitle: string
+  description: string
+  avatar: string | null
+  is_direct: boolean
+  created_at: string
+}
+
+interface ConversationMemberRow {
+  conversation_id: string
+  user_id: string
+  role: string
+  is_admin: boolean
+}
+
+function getHeaders(accessToken?: string | null, prefer?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    apikey: SUPABASE_ANON_KEY,
+    'Content-Type': 'application/json',
+  }
+  const token = accessToken ?? loadToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  else headers.Authorization = `Bearer ${SUPABASE_ANON_KEY}`
+  if (prefer) headers.Prefer = prefer
+  return headers
+}
+
+const formatMsgTime = (iso: string) => {
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return 'Now'
+  }
+}
+
+export function rowToChatMessage(row: MessageRow, currentUserId: string | null): ChatMessage {
+  return {
+    id: row.id,
+    senderName: row.sender_name,
+    senderCollege: row.sender_college,
+    senderAvatar: row.sender_avatar,
+    text: row.deleted ? 'This message was deleted' : row.text,
+    time: formatMsgTime(row.created_at),
+    isMe: Boolean(currentUserId && row.sender_id === currentUserId),
+    read: true,
+    deleted: row.deleted,
+    system: row.is_system,
+    reactions: row.reactions && Object.keys(row.reactions).length > 0 ? row.reactions : undefined,
+    replyTo: row.reply_to_id
+      ? { id: row.reply_to_id, senderName: row.reply_to_sender || 'Student', text: row.reply_to_text || '' }
+      : undefined,
+  }
+}
+
+/** Returns the current authenticated Supabase user id, or null if not signed in / offline. */
+export async function dbGetCurrentUserId(): Promise<string | null> {
+  if (!isSupabaseConfigured()) return null
+  const token = loadToken()
+  if (!token) return null
+  try {
+    const user = await supabaseFetchUser(token)
+    return user?.id ?? null
+  } catch {
+    return null
+  }
+}
+
+function rowToProject(row: ProjectRow, currentUserId: string | null, fallbackCover: string): ProjectItem {
+  return {
+    id: row.id,
+    title: row.title,
+    summary: row.summary,
+    description: row.description,
+    image: row.image || fallbackCover,
+    college: row.college,
+    ownerName: row.owner_name,
+    ownerHandle: row.owner_handle,
+    ownerAvatar: row.owner_avatar ?? null,
+    ownerSkills: Array.isArray(row.owner_skills) ? row.owner_skills : [],
+    lookingFor: Array.isArray(row.looking_for) ? row.looking_for : [],
+    teamSlots: Array.isArray(row.team_slots) && row.team_slots.length > 0 ? row.team_slots : undefined,
+    membersCount: row.members_count ?? 1,
+    maxMembers: row.max_members ?? 4,
+    stage: row.stage ?? 'Idea',
+    timeline: row.timeline ?? '4–6 weeks',
+    isMine: Boolean(currentUserId && row.owner_id === currentUserId),
+    githubUrl: row.github_url ?? '',
+    figmaUrl: row.figma_url ?? '',
+    demoUrl: row.demo_url ?? '',
+  }
+}
+
+/** Fetches ALL real student profiles from Supabase (excluding current user). */
+export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): Promise<TeammateItem[] | null> {
+  if (!isSupabaseConfigured()) return null
+  try {
+    const filter = excludeUserId ? `&id=neq.${encodeURIComponent(excludeUserId)}` : ''
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=*&order=updated_at.desc${filter}`, {
+      method: 'GET',
+      headers: getHeaders(),
+    })
+    if (!res.ok) return null
+    const rows = (await res.json()) as ProfileRow[]
+    return rows.map((p) => ({
+      id: p.id,
+      name: p.name || 'Student',
+      handle: p.username || 'student',
+      college: p.college || 'Your College',
+      year: 'Student Builder',
+      avatar: p.avatar_url || '',
+      skills: Array.isArray(p.skills) && p.skills.length > 0 ? p.skills : ['Frontend'],
+      bio: p.bio || 'Open to collaborating on real student projects.',
+      projects: 0,
+      availability: p.availability === 'Weekends only' ? 'Weekends only' : 'Open to team up',
+    }))
+  } catch {
+    return null
+  }
+}
+
+/** Fetches projects ordered newest-first from Supabase. Returns null if unavailable (e.g. table missing). */
+export async function dbFetchProjects(
+  currentUserId: string | null,
+  fallbackCovers: string[],
+): Promise<ProjectItem[] | null> {
+  if (!isSupabaseConfigured()) return null
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/projects?select=*&order=created_at.desc`, {
+      method: 'GET',
+      headers: getHeaders(),
+    })
+    if (!res.ok) return null
+    const rows = (await res.json()) as ProjectRow[]
+    return rows.map((row, idx) => rowToProject(row, currentUserId, fallbackCovers[idx % fallbackCovers.length]!))
+  } catch {
+    return null
+  }
+}
+
+/** Inserts a new project owned by the current user. */
+export async function dbCreateProject(project: ProjectItem, ownerId: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/projects`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id: project.id,
+        owner_id: ownerId,
+        title: project.title,
+        summary: project.summary,
+        description: project.description,
+        image: project.image,
+        college: project.college,
+        owner_name: project.ownerName,
+        owner_handle: project.ownerHandle,
+        owner_avatar: project.ownerAvatar,
+        owner_skills: project.ownerSkills,
+        looking_for: project.lookingFor,
+        team_slots: project.teamSlots ?? [],
+        members_count: project.membersCount,
+        max_members: project.maxMembers,
+        stage: project.stage,
+        timeline: project.timeline,
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbUpdateProjectMembersCount(projectId: string, count: number): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/projects?id=eq.${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ members_count: count }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Fetches IDs and statuses of projects the user has requested to join. */
+export async function dbFetchMyRequests(
+  userId: string,
+): Promise<{ projectId: string; status: 'pending' | 'accepted' | 'declined' }[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_requests?user_id=eq.${encodeURIComponent(userId)}&select=project_id,status`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as { project_id: string; status: 'pending' | 'accepted' | 'declined' }[]
+    return rows.map((r) => ({ projectId: r.project_id, status: r.status }))
+  } catch {
+    return null
+  }
+}
+
+/** Fetches IDs of projects the user has already requested to join. */
+export async function dbFetchRequestedProjectIds(userId: string): Promise<string[] | null> {
+  const rows = await dbFetchMyRequests(userId)
+  return rows ? rows.map((r) => r.projectId) : null
+}
+
+/** Fetches incoming join requests for the current user's projects, enriched with applicant profiles. */
+export async function dbFetchIncomingRequests(myProjectIds: string[]): Promise<IncomingJoinRequest[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  if (myProjectIds.length === 0) return []
+  try {
+    const inList = myProjectIds.map((id) => encodeURIComponent(id)).join(',')
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_requests?project_id=in.(${inList})&order=created_at.desc`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as {
+      id: string
+      project_id: string
+      user_id: string
+      note: string
+      status: 'pending' | 'accepted' | 'declined'
+      created_at: string
+    }[]
+    if (rows.length === 0) return []
+
+    const userIds = Array.from(new Set(rows.map((r) => r.user_id)))
+    const pRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=in.(${userIds.map((id) => encodeURIComponent(id)).join(',')})&select=*`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    const profiles = pRes.ok ? ((await pRes.json()) as ProfileRow[]) : []
+    const byId = new Map(profiles.map((p) => [p.id, p]))
+
+    return rows.map((r) => {
+      const p = byId.get(r.user_id)
+      return {
+        id: r.id,
+        projectId: r.project_id,
+        userId: r.user_id,
+        note: r.note || '',
+        status: r.status,
+        createdAt: r.created_at,
+        applicantName: p?.name || 'Student',
+        applicantCollege: p?.college || 'College Student',
+        applicantHandle: p?.username || 'student',
+        applicantAvatar: p?.avatar_url ?? null,
+        applicantSkills: Array.isArray(p?.skills) ? p.skills : [],
+      }
+    })
+  } catch {
+    return null
+  }
+}
+
+export async function dbRespondToRequest(
+  requestId: string,
+  status: 'accepted' | 'declined',
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_requests?id=eq.${encodeURIComponent(requestId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ status }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbRequestJoinProject(projectId: string, userId: string, note: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_requests`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ project_id: projectId, user_id: userId, note }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbWithdrawJoinRequest(projectId: string, userId: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_requests?project_id=eq.${encodeURIComponent(projectId)}&user_id=eq.${encodeURIComponent(userId)}`,
+      { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Fetches teammate IDs already invited by the current user. */
+export async function dbFetchInvitedIds(userId: string): Promise<string[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/team_invites?from_user_id=eq.${encodeURIComponent(userId)}&select=to_teammate_id`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as { to_teammate_id: string }[]
+    return rows.map((r) => r.to_teammate_id)
+  } catch {
+    return null
+  }
+}
+
+export async function dbSendTeamInvite(fromUserId: string, toTeammateId: string, toName: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/team_invites`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ from_user_id: fromUserId, to_teammate_id: toTeammateId, to_name: toName }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbRemoveTeamInvite(fromUserId: string, toTeammateId: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/team_invites?from_user_id=eq.${encodeURIComponent(fromUserId)}&to_teammate_id=eq.${encodeURIComponent(toTeammateId)}`,
+      { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Fetches the current user's profile row from public.profiles. */
+export async function dbFetchProfile(userId: string): Promise<ProfileRow | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=*&limit=1`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as ProfileRow[]
+    return rows[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Inserts or updates the current user's profile row in public.profiles. */
+export async function dbUpsertProfile(profile: ProfileRow): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'resolution=merge-duplicates,return=minimal'),
+      body: JSON.stringify({
+        ...profile,
+        updated_at: new Date().toISOString(),
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Fetches real conversations, members, and messages for the signed-in user. */
+export async function dbFetchConversations(
+  currentUserId: string,
+  fallbackCovers: string[],
+): Promise<ChatGroup[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const convRes = await fetch(`${SUPABASE_URL}/rest/v1/conversations?select=*&order=created_at.desc`, {
+      method: 'GET',
+      headers: getHeaders(),
+    })
+    if (!convRes.ok) return null
+    const convs = (await convRes.json()) as ConversationRow[]
+    if (convs.length === 0) return []
+
+    const convIds = convs.map((c) => encodeURIComponent(c.id)).join(',')
+    const [memRes, msgRes] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/conversation_members?conversation_id=in.(${convIds})&select=*`, {
+        method: 'GET',
+        headers: getHeaders(),
+      }),
+      fetch(
+        `${SUPABASE_URL}/rest/v1/messages?conversation_id=in.(${convIds})&order=created_at.asc`,
+        { method: 'GET', headers: getHeaders() },
+      ),
+    ])
+
+    const memRows = memRes.ok ? ((await memRes.json()) as ConversationMemberRow[]) : []
+    const msgRows = msgRes.ok ? ((await msgRes.json()) as MessageRow[]) : []
+
+    const userIds = Array.from(new Set(memRows.map((m) => m.user_id)))
+    let profilesById = new Map<string, ProfileRow>()
+    if (userIds.length > 0) {
+      const pRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=in.(${userIds.map((id) => encodeURIComponent(id)).join(',')})&select=*`,
+        { method: 'GET', headers: getHeaders() },
+      )
+      if (pRes.ok) {
+        const profiles = (await pRes.json()) as ProfileRow[]
+        profilesById = new Map(profiles.map((p) => [p.id, p]))
+      }
+    }
+
+    return convs.map((c, idx) => {
+      const members: ChatMember[] = memRows
+        .filter((m) => m.conversation_id === c.id)
+        .map((m) => {
+          const p = profilesById.get(m.user_id)
+          return {
+            id: m.user_id,
+            name: p?.name || 'Student',
+            college: p?.college || 'College',
+            role: m.role || 'Member',
+            avatar: p?.avatar_url ?? null,
+            online: true,
+            isAdmin: m.is_admin,
+          }
+        })
+      const messages = msgRows
+        .filter((m) => m.conversation_id === c.id)
+        .map((m) => rowToChatMessage(m, currentUserId))
+
+      const other = c.is_direct ? members.find((m) => m.id !== currentUserId) : null
+      return {
+        id: c.id,
+        name: other ? other.name : c.name,
+        subtitle: other ? `${other.college} · Direct Message` : c.subtitle || `${members.length} members`,
+        description: c.description || undefined,
+        avatar: other?.avatar || c.avatar || fallbackCovers[idx % fallbackCovers.length]!,
+        unread: 0,
+        isDirect: c.is_direct,
+        members,
+        messages,
+      }
+    })
+  } catch {
+    return null
+  }
+}
+
+/** Creates a real conversation in Supabase and adds initial members. */
+export async function dbCreateConversation(params: {
+  id: string
+  projectId?: string | null
+  name: string
+  subtitle: string
+  description?: string
+  avatar?: string | null
+  isDirect?: boolean
+  createdBy: string
+  memberIds: { userId: string; role: string; isAdmin?: boolean }[]
+}): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const convRes = await fetch(`${SUPABASE_URL}/rest/v1/conversations?on_conflict=id`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
+      body: JSON.stringify({
+        id: params.id,
+        project_id: params.projectId ?? null,
+        name: params.name,
+        subtitle: params.subtitle,
+        description: params.description ?? '',
+        avatar: params.avatar ?? null,
+        is_direct: Boolean(params.isDirect),
+        created_by: params.createdBy,
+      }),
+    })
+    if (!convRes.ok) return false
+
+    const memRes = await fetch(`${SUPABASE_URL}/rest/v1/conversation_members?on_conflict=conversation_id,user_id`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
+      body: JSON.stringify(
+        params.memberIds.map((m) => ({
+          conversation_id: params.id,
+          user_id: m.userId,
+          role: m.role,
+          is_admin: Boolean(m.isAdmin),
+        })),
+      ),
+    })
+    return memRes.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbAddMemberToConversation(
+  conversationId: string,
+  userId: string,
+  role = 'Member',
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/conversation_members?on_conflict=conversation_id,user_id`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
+      body: JSON.stringify({
+        conversation_id: conversationId,
+        user_id: userId,
+        role,
+        is_admin: false,
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbSendMessage(
+  conversationId: string,
+  msg: ChatMessage,
+  senderId: string,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/messages`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id: msg.id,
+        conversation_id: conversationId,
+        sender_id: senderId,
+        sender_name: msg.senderName,
+        sender_college: msg.senderCollege,
+        sender_avatar: msg.senderAvatar,
+        text: msg.text,
+        reply_to_id: msg.replyTo?.id ?? null,
+        reply_to_sender: msg.replyTo?.senderName ?? null,
+        reply_to_text: msg.replyTo?.text ?? null,
+        reactions: msg.reactions ?? {},
+        deleted: Boolean(msg.deleted),
+        is_system: Boolean(msg.system),
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbUpdateMessage(
+  messageId: string,
+  patch: { reactions?: Record<string, string[]>; deleted?: boolean; text?: string },
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/messages?id=eq.${encodeURIComponent(messageId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify(patch),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Updates project workspace links or milestone stage (owner). */
+export async function dbUpdateProjectWorkspace(
+  projectId: string,
+  patch: {
+    github_url?: string
+    figma_url?: string
+    demo_url?: string
+    stage?: 'Idea' | 'Building' | 'Prototype'
+  },
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/projects?id=eq.${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify(patch),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Fetches shared tasks for a project workspace. Returns null if table doesn't exist yet. */
+export async function dbFetchProjectTasks(projectId: string): Promise<ProjectTaskItem[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_tasks?project_id=eq.${encodeURIComponent(projectId)}&order=created_at.asc`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as {
+      id: string
+      project_id: string
+      title: string
+      status: 'todo' | 'in_progress' | 'done'
+      assignee_name: string
+      created_at: string
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      title: r.title,
+      status: r.status,
+      assigneeName: r.assignee_name || '',
+      createdAt: r.created_at,
+    }))
+  } catch {
+    return null
+  }
+}
+
+export async function dbCreateProjectTask(
+  task: ProjectTaskItem,
+  createdBy: string,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_tasks`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id: task.id,
+        project_id: task.projectId,
+        title: task.title,
+        status: task.status,
+        assignee_name: task.assigneeName,
+        created_by: createdBy,
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbUpdateProjectTaskStatus(
+  taskId: string,
+  status: 'todo' | 'in_progress' | 'done',
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_tasks?id=eq.${encodeURIComponent(taskId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ status }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbDeleteProjectTask(taskId: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_tasks?id=eq.${encodeURIComponent(taskId)}`, {
+      method: 'DELETE',
+      headers: getHeaders(undefined, 'return=minimal'),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}

@@ -1,0 +1,490 @@
+import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'motion/react'
+import type { ProjectItem, ProjectTaskItem } from './data'
+import {
+  dbCreateProjectTask,
+  dbDeleteProjectTask,
+  dbFetchProjectTasks,
+  dbUpdateProjectTaskStatus,
+  dbUpdateProjectWorkspace,
+} from '../lib/supabaseDb'
+import { getSupabaseClient } from '../lib/supabaseClient'
+import { CheckIcon, GithubIcon, LinkIcon, MessageIcon, PlusIcon, TrashIcon, XIcon } from './icons'
+
+interface TeamWorkspaceProps {
+  project: ProjectItem
+  userId: string | null
+  userName: string
+  onClose: () => void
+  onOpenChat: (project: ProjectItem) => void
+  onUpdateProject: (projectId: string, patch: Partial<ProjectItem>) => void
+  onNotify: (msg: string) => void
+}
+
+const STAGES: ('Idea' | 'Building' | 'Prototype')[] = ['Idea', 'Building', 'Prototype']
+
+const COLUMNS: { id: ProjectTaskItem['status']; label: string; badgeBg: string; badgeColor: string }[] = [
+  { id: 'todo', label: 'To Do', badgeBg: 'rgba(100,116,139,0.14)', badgeColor: '#475569' },
+  { id: 'in_progress', label: 'In Progress', badgeBg: 'rgba(37,99,235,0.12)', badgeColor: '#1D4ED8' },
+  { id: 'done', label: 'Done', badgeBg: 'rgba(22,163,74,0.12)', badgeColor: '#15803d' },
+]
+
+const localTasksKey = (projectId: string) => `cb_tasks_${projectId}`
+
+const ensureUrl = (url: string) => {
+  const t = url.trim()
+  if (!t) return ''
+  return /^https?:\/\//i.test(t) ? t : `https://${t}`
+}
+
+export function TeamWorkspace({
+  project,
+  userId,
+  userName,
+  onClose,
+  onOpenChat,
+  onUpdateProject,
+  onNotify,
+}: TeamWorkspaceProps) {
+  const [tasks, setTasks] = useState<ProjectTaskItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(localTasksKey(project.id))
+      return raw ? (JSON.parse(raw) as ProjectTaskItem[]) : []
+    } catch {
+      return []
+    }
+  })
+  const [isLiveTasks, setIsLiveTasks] = useState(false)
+  const [taskTitle, setTaskTitle] = useState('')
+  const [assignee, setAssignee] = useState(userName)
+  const [githubUrl, setGithubUrl] = useState(project.githubUrl || '')
+  const [figmaUrl, setFigmaUrl] = useState(project.figmaUrl || '')
+  const [demoUrl, setDemoUrl] = useState(project.demoUrl || '')
+  const [editingLinks, setEditingLinks] = useState(false)
+
+  // Save local fallback copy
+  useEffect(() => {
+    try {
+      localStorage.setItem(localTasksKey(project.id), JSON.stringify(tasks))
+    } catch {
+      /* ignore */
+    }
+  }, [project.id, tasks])
+
+  // Load real shared tasks from Supabase
+  useEffect(() => {
+    let cancelled = false
+    void dbFetchProjectTasks(project.id).then((remote) => {
+      if (cancelled || remote === null) return
+      setIsLiveTasks(true)
+      setTasks(remote)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [project.id])
+
+  // Subscribe to live task updates across teammates
+  useEffect(() => {
+    if (!isLiveTasks) return
+    const sb = getSupabaseClient()
+    if (!sb) return
+
+    const channel = sb
+      .channel(`workspace-tasks-${project.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_tasks', filter: `project_id=eq.${project.id}` },
+        () => {
+          void dbFetchProjectTasks(project.id).then((remote) => {
+            if (remote !== null) setTasks(remote)
+          })
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void sb.removeChannel(channel)
+    }
+  }, [isLiveTasks, project.id])
+
+  const progress = useMemo(() => {
+    if (tasks.length === 0) return 0
+    const doneCount = tasks.filter((t) => t.status === 'done').length
+    return Math.round((doneCount / tasks.length) * 100)
+  }, [tasks])
+
+  const addTask = () => {
+    const title = taskTitle.trim()
+    if (title.length < 2) return
+    const next: ProjectTaskItem = {
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      projectId: project.id,
+      title,
+      status: 'todo',
+      assigneeName: assignee.trim() || userName,
+      createdAt: new Date().toISOString(),
+    }
+    setTasks((prev) => [...prev, next])
+    setTaskTitle('')
+    if (isLiveTasks && userId) {
+      void dbCreateProjectTask(next, userId).then((ok) => {
+        if (!ok) onNotify('Task saved locally only (run updated schema.sql for team sync).')
+      })
+    }
+  }
+
+  const moveTask = (taskId: string, status: ProjectTaskItem['status']) => {
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status } : t)))
+    if (isLiveTasks) {
+      void dbUpdateProjectTaskStatus(taskId, status)
+    }
+  }
+
+  const removeTask = (taskId: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== taskId))
+    if (isLiveTasks) {
+      void dbDeleteProjectTask(taskId)
+    }
+  }
+
+  const saveLinks = () => {
+    const patch = {
+      githubUrl: githubUrl.trim(),
+      figmaUrl: figmaUrl.trim(),
+      demoUrl: demoUrl.trim(),
+    }
+    onUpdateProject(project.id, patch)
+    setEditingLinks(false)
+    if (project.isMine) {
+      void dbUpdateProjectWorkspace(project.id, {
+        github_url: patch.githubUrl,
+        figma_url: patch.figmaUrl,
+        demo_url: patch.demoUrl,
+      }).then((ok) => onNotify(ok ? 'Workspace links saved!' : 'Links updated locally'))
+    } else {
+      onNotify('Links updated locally (ask owner to pin permanently)')
+    }
+  }
+
+  const setStage = (stage: 'Idea' | 'Building' | 'Prototype') => {
+    onUpdateProject(project.id, { stage })
+    if (project.isMine) {
+      void dbUpdateProjectWorkspace(project.id, { stage }).then((ok) => {
+        if (ok) onNotify(`Project moved to "${stage}"`)
+      })
+    }
+  }
+
+  return (
+    <motion.div
+      className="cb-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      onClick={onClose}
+    >
+      <motion.div
+        className="cb-modal p-6"
+        style={{ maxWidth: 940, width: '96vw', maxHeight: '90vh', overflowY: 'auto' }}
+        initial={{ scale: 0.95, y: 16, opacity: 0 }}
+        animate={{ scale: 1, y: 0, opacity: 1 }}
+        exit={{ scale: 0.96, y: 10, opacity: 0 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <img src={project.image} alt={project.title} className="h-14 w-20 rounded-xl object-cover shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="su-display text-[20px] font-bold truncate">{project.title}</h2>
+                <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold" style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}>
+                  Team Workspace
+                </span>
+              </div>
+              <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--cb-ink-2)' }}>
+                {project.college} · {project.membersCount}/{project.maxMembers} members
+                {isLiveTasks ? ' · Live sync ON' : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              className="cb-btn-ghost"
+              style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
+              onClick={() => {
+                onClose()
+                onOpenChat(project)
+              }}
+            >
+              <MessageIcon size={14} /> Open Chat
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="grid size-8 place-items-center rounded-full hover:bg-slate-100 cursor-pointer"
+              aria-label="Close workspace"
+            >
+              <XIcon size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Stage + Progress */}
+        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl border p-4" style={{ borderColor: 'var(--cb-line)', background: '#f8fafc' }}>
+            <div className="text-[11.5px] font-semibold uppercase tracking-[0.06em]" style={{ color: 'var(--cb-ink-3)' }}>
+              Project Stage
+            </div>
+            <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+              {STAGES.map((st) => {
+                const active = project.stage === st
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={!project.isMine}
+                    onClick={() => setStage(st)}
+                    className="rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition cursor-pointer disabled:cursor-default"
+                    style={{
+                      background: active ? '#2563EB' : '#ffffff',
+                      color: active ? '#ffffff' : '#475569',
+                      border: active ? '1px solid #2563EB' : '1px solid rgba(15,23,42,0.1)',
+                    }}
+                  >
+                    {st}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border p-4" style={{ borderColor: 'var(--cb-line)', background: '#f8fafc' }}>
+            <div className="flex items-center justify-between text-[11.5px] font-semibold uppercase tracking-[0.06em]" style={{ color: 'var(--cb-ink-3)' }}>
+              <span>Build Progress</span>
+              <span style={{ color: '#1D4ED8' }}>{progress}%</span>
+            </div>
+            <div className="mt-3 h-2.5 w-full rounded-full overflow-hidden" style={{ background: 'rgba(15,23,42,0.08)' }}>
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{ width: `${progress}%`, background: 'linear-gradient(90deg, #2563EB, #3b82f6)' }}
+              />
+            </div>
+            <div className="mt-1.5 text-[12px]" style={{ color: 'var(--cb-ink-2)' }}>
+              {tasks.filter((t) => t.status === 'done').length} of {tasks.length} tasks completed
+            </div>
+          </div>
+        </div>
+
+        {/* Pinned Project Links */}
+        <div className="mt-5 rounded-2xl border p-4" style={{ borderColor: 'var(--cb-line)' }}>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="su-display text-[14.5px] font-bold flex items-center gap-2">
+              <LinkIcon size={15} /> Project Links
+            </h3>
+            {!editingLinks ? (
+              <button
+                type="button"
+                className="text-[12px] font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                onClick={() => setEditingLinks(true)}
+              >
+                Edit links
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="text-[12px] font-semibold text-slate-500 cursor-pointer"
+                  onClick={() => setEditingLinks(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="cb-btn-primary"
+                  style={{ height: 28, padding: '0 12px', fontSize: 12 }}
+                  onClick={saveLinks}
+                >
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
+
+          {editingLinks ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input
+                className="cb-input"
+                placeholder="GitHub Repo URL"
+                value={githubUrl}
+                onChange={(e) => setGithubUrl(e.target.value)}
+              />
+              <input
+                className="cb-input"
+                placeholder="Figma / Design URL"
+                value={figmaUrl}
+                onChange={(e) => setFigmaUrl(e.target.value)}
+              />
+              <input
+                className="cb-input"
+                placeholder="Live Demo URL"
+                value={demoUrl}
+                onChange={(e) => setDemoUrl(e.target.value)}
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {[
+                { label: 'GitHub Repo', value: githubUrl, icon: <GithubIcon size={14} /> },
+                { label: 'Figma Design', value: figmaUrl, icon: <LinkIcon size={14} /> },
+                { label: 'Live Demo', value: demoUrl, icon: <LinkIcon size={14} /> },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-xl border px-3 py-2.5 text-[12.5px] flex items-center gap-2"
+                  style={{ borderColor: 'var(--cb-line)', background: '#f8fafc' }}
+                >
+                  {item.icon}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--cb-ink-3)' }}>
+                      {item.label}
+                    </div>
+                    {item.value ? (
+                      <a
+                        href={ensureUrl(item.value)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block truncate font-semibold text-[#2563EB] hover:underline"
+                      >
+                        {item.value}
+                      </a>
+                    ) : (
+                      <span style={{ color: 'var(--cb-ink-3)' }}>Not added yet</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Add Task Form */}
+        <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
+          <input
+            className="cb-input flex-1"
+            placeholder="Add a shared task (e.g., Build Login API, Design Home Screen)…"
+            value={taskTitle}
+            onChange={(e) => setTaskTitle(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addTask()}
+          />
+          <input
+            className="cb-input sm:w-[170px]"
+            placeholder="Assignee"
+            value={assignee}
+            onChange={(e) => setAssignee(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addTask()}
+          />
+          <button
+            type="button"
+            className="cb-btn-primary shrink-0"
+            style={{ height: 42 }}
+            onClick={addTask}
+          >
+            <PlusIcon size={15} /> Add Task
+          </button>
+        </div>
+
+        {/* Kanban Task Board */}
+        <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+          {COLUMNS.map((col) => {
+            const items = tasks.filter((t) => t.status === col.id)
+            return (
+              <div
+                key={col.id}
+                className="rounded-2xl border p-3.5 min-h-[180px]"
+                style={{ borderColor: 'var(--cb-line)', background: '#f8fafc' }}
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <span className="su-display text-[13.5px] font-bold">{col.label}</span>
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                    style={{ background: col.badgeBg, color: col.badgeColor }}
+                  >
+                    {items.length}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {items.length === 0 ? (
+                    <div className="rounded-xl border border-dashed py-6 text-center text-[12px]" style={{ borderColor: 'var(--cb-line)', color: 'var(--cb-ink-3)' }}>
+                      No tasks here
+                    </div>
+                  ) : (
+                    items.map((task) => (
+                      <div key={task.id} className="rounded-xl border bg-white p-3 shadow-xs" style={{ borderColor: 'var(--cb-line)' }}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div
+                            className={`text-[13px] font-medium leading-snug ${task.status === 'done' ? 'line-through text-slate-400' : ''}`}
+                          >
+                            {task.title}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeTask(task.id)}
+                            className="text-slate-300 hover:text-red-500 cursor-pointer shrink-0"
+                            aria-label="Delete task"
+                          >
+                            <TrashIcon size={13} />
+                          </button>
+                        </div>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                            {task.assigneeName || 'Unassigned'}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {task.status === 'todo' && (
+                              <button
+                                type="button"
+                                className="rounded-lg px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8] bg-blue-50 hover:bg-blue-100 cursor-pointer"
+                                onClick={() => moveTask(task.id, 'in_progress')}
+                              >
+                                Start
+                              </button>
+                            )}
+                            {task.status === 'in_progress' && (
+                              <button
+                                type="button"
+                                className="rounded-lg px-2 py-0.5 text-[11px] font-semibold text-[#15803d] bg-emerald-50 hover:bg-emerald-100 cursor-pointer flex items-center gap-1"
+                                onClick={() => moveTask(task.id, 'done')}
+                              >
+                                <CheckIcon size={11} /> Done
+                              </button>
+                            )}
+                            {task.status === 'done' && (
+                              <button
+                                type="button"
+                                className="rounded-lg px-2 py-0.5 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                                onClick={() => moveTask(task.id, 'todo')}
+                              >
+                                Reopen
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}

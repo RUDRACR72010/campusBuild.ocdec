@@ -1,11 +1,38 @@
 import './dashboard.css'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { BRAND, SKILLS } from '../signup-flow-web/data'
 import { Logo, LogoMark } from '../signup-flow-web/parts'
 import type { AccountResult } from '../signup-flow-web/useSignupFlow'
+import {
+  dbAddMemberToConversation,
+  dbCreateConversation,
+  dbCreateProject,
+  dbFetchConversations,
+  dbFetchDirectoryProfiles,
+  dbFetchIncomingRequests,
+  dbFetchInvitedIds,
+  dbFetchMyRequests,
+  dbFetchProfile,
+  dbFetchProjects,
+  dbGetCurrentUserId,
+  dbRemoveTeamInvite,
+  dbRequestJoinProject,
+  dbRespondToRequest,
+  dbSendMessage,
+  dbSendTeamInvite,
+  dbUpdateMessage,
+  dbUpdateProjectMembersCount,
+  dbUpsertProfile,
+  dbWithdrawJoinRequest,
+  rowToChatMessage,
+  type IncomingJoinRequest,
+  type MessageRow,
+} from '../lib/supabaseDb'
+import { getSupabaseClient } from '../lib/supabaseClient'
 import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type ProjectItem, type TeammateItem } from './data'
 import { GroupChat } from './GroupChat'
+import { TeamWorkspace } from './TeamWorkspace'
 import {
   CheckIcon,
   CompassIcon,
@@ -109,8 +136,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
   }, [groups])
   const [requestedIds, setRequestedIds] = useState<string[]>([])
+  const [acceptedProjectIds, setAcceptedProjectIds] = useState<string[]>([])
   const [invitedIds, setInvitedIds] = useState<string[]>([])
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null)
+  const [workspaceProject, setWorkspaceProject] = useState<ProjectItem | null>(null)
   const [joinNote, setJoinNote] = useState('')
   const [showPostModal, setShowPostModal] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
@@ -124,10 +153,207 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [customSlotSkills, setCustomSlotSkills] = useState<string[]>(['', '', '', '', ''])
 
   // Editable profile state
+  const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null)
+  const [isLiveDb, setIsLiveDb] = useState(false)
+  const [incomingRequests, setIncomingRequests] = useState<IncomingJoinRequest[]>([])
   const [editCollege, setEditCollege] = useState(user.college)
   const [editSkills, setEditSkills] = useState<string[]>(user.skills)
   const [editBio, setEditBio] = useState('Building real-world student projects and looking to collaborate across colleges.')
   const [editGithub, setEditGithub] = useState(`github.com/${user.username}`)
+
+  // Hydrate real multi-user data from Supabase (profiles, projects, requests, invites, live conversations)
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const uid = await dbGetCurrentUserId()
+      if (cancelled) return
+      setSupabaseUserId(uid)
+
+      const [remoteProjects, remoteProfiles] = await Promise.all([
+        dbFetchProjects(uid, PROJECT_COVERS),
+        dbFetchDirectoryProfiles(uid),
+      ])
+      if (cancelled) return
+
+      if (remoteProjects !== null) {
+        setIsLiveDb(true)
+        setProjects(remoteProjects)
+      }
+      if (remoteProfiles !== null) {
+        setContacts(remoteProfiles)
+      }
+
+      if (!uid) return
+      const myIds = (remoteProjects ?? []).filter((p) => p.isMine).map((p) => p.id)
+      const [myReqs, invIds, profile, convs, incoming] = await Promise.all([
+        dbFetchMyRequests(uid),
+        dbFetchInvitedIds(uid),
+        dbFetchProfile(uid),
+        dbFetchConversations(uid, PROJECT_COVERS),
+        dbFetchIncomingRequests(myIds),
+      ])
+      if (cancelled) return
+      if (myReqs) {
+        setRequestedIds(myReqs.filter((r) => r.status === 'pending').map((r) => r.projectId))
+        setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
+      }
+      if (invIds) setInvitedIds(invIds)
+      if (incoming) setIncomingRequests(incoming)
+      if (convs !== null) {
+        setGroups(convs)
+        if (convs[0]) setActiveGroupId(convs[0].id)
+      }
+      if (profile) {
+        if (profile.college) setEditCollege(profile.college)
+        if (Array.isArray(profile.skills) && profile.skills.length > 0) setEditSkills(profile.skills)
+        if (profile.bio) setEditBio(profile.bio)
+        if (profile.github_url) setEditGithub(profile.github_url)
+      } else {
+        // Ensure existing auth accounts also appear in the real Find Teammates directory
+        void dbUpsertProfile({
+          id: uid,
+          email: user.email,
+          name: user.name,
+          username: user.username,
+          college: user.college || 'Your College',
+          skills: user.skills.length > 0 ? user.skills : ['Frontend'],
+          bio: editBio,
+          github_url: editGithub,
+          avatar_url: user.photo,
+        })
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const myProjectIdsRef = useRef<string[]>([])
+  useEffect(() => {
+    myProjectIdsRef.current = projects.filter((p) => p.isMine).map((p) => p.id)
+  }, [projects])
+
+  // Subscribe to Supabase Realtime for live messages, new projects & join requests
+  useEffect(() => {
+    if (!isLiveDb || !supabaseUserId) return
+    const sb = getSupabaseClient()
+    if (!sb) return
+
+    const refreshIncoming = () => {
+      const myIds = myProjectIdsRef.current
+      if (myIds.length === 0) return
+      void dbFetchIncomingRequests(myIds).then((list) => {
+        if (list) setIncomingRequests(list)
+      })
+    }
+
+    const channel = sb
+      .channel(`campusbuild-live-${supabaseUserId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const row = payload.new as MessageRow
+          if (!row?.id || !row.conversation_id) return
+          const msg = rowToChatMessage(row, supabaseUserId)
+          let foundGroup = false
+          setGroups((prev) => {
+            foundGroup = prev.some((g) => g.id === row.conversation_id)
+            if (!foundGroup) return prev
+            return prev.map((g) => {
+              if (g.id !== row.conversation_id) return g
+              if (g.messages.some((m) => m.id === msg.id)) return g
+              return {
+                ...g,
+                unread: tab === 'messages' && activeGroupId === g.id ? 0 : g.unread + (msg.isMe ? 0 : 1),
+                messages: [...g.messages, msg],
+              }
+            })
+          })
+          // If a brand new conversation just received a message, pull conversations so it appears live
+          if (!foundGroup) {
+            void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
+              if (convs !== null) setGroups(convs)
+            })
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'messages' },
+        (payload) => {
+          const row = payload.new as MessageRow
+          if (!row?.id || !row.conversation_id) return
+          const updated = rowToChatMessage(row, supabaseUserId)
+          setGroups((prev) =>
+            prev.map((g) =>
+              g.id !== row.conversation_id
+                ? g
+                : { ...g, messages: g.messages.map((m) => (m.id === updated.id ? updated : m)) },
+            ),
+          )
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_requests' },
+        () => {
+          refreshIncoming()
+          void dbFetchMyRequests(supabaseUserId).then((myReqs) => {
+            if (!myReqs) return
+            setRequestedIds(myReqs.filter((r) => r.status === 'pending').map((r) => r.projectId))
+            setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
+          })
+          void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
+            if (convs !== null) setGroups(convs)
+          })
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'projects' },
+        () => {
+          void dbFetchProjects(supabaseUserId, PROJECT_COVERS).then((list) => {
+            if (list) setProjects(list)
+          })
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void sb.removeChannel(channel)
+    }
+  }, [isLiveDb, supabaseUserId, tab, activeGroupId])
+
+  // Also refresh incoming requests whenever opening the Teams tab or posting a project
+  const myProjectCount = useMemo(() => projects.filter((p) => p.isMine).length, [projects])
+  useEffect(() => {
+    if (tab !== 'teams' || !isLiveDb || !supabaseUserId) return
+    const myIds = myProjectIdsRef.current
+    if (myIds.length > 0) {
+      void dbFetchIncomingRequests(myIds).then((list) => {
+        if (list) setIncomingRequests(list)
+      })
+    }
+    void dbFetchMyRequests(supabaseUserId).then((myReqs) => {
+      if (!myReqs) return
+      setRequestedIds(myReqs.filter((r) => r.status === 'pending').map((r) => r.projectId))
+      setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
+    })
+  }, [tab, isLiveDb, supabaseUserId, myProjectCount])
+
+  // Refresh real conversations whenever opening the Chats tab
+  useEffect(() => {
+    if (tab !== 'messages' || !isLiveDb || !supabaseUserId) return
+    void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
+      if (convs !== null) {
+        setGroups(convs)
+        if (convs.length > 0 && !convs.some((c) => c.id === activeGroupId)) {
+          setActiveGroupId(convs[0]!.id)
+        }
+      }
+    })
+  }, [tab, isLiveDb, supabaseUserId])
 
   const notify = (msg: string) => {
     setToast(msg)
@@ -167,7 +393,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   )
 
   const myProjects = useMemo(() => projects.filter((p) => p.isMine), [projects])
-  const requestedProjects = useMemo(() => projects.filter((p) => requestedIds.includes(p.id)), [projects, requestedIds])
+  const joinedProjects = useMemo(
+    () => projects.filter((p) => !p.isMine && acceptedProjectIds.includes(p.id)),
+    [projects, acceptedProjectIds],
+  )
+  const requestedProjects = useMemo(
+    () => projects.filter((p) => requestedIds.includes(p.id) && !acceptedProjectIds.includes(p.id)),
+    [projects, requestedIds, acceptedProjectIds],
+  )
   const totalUnread = useMemo(() => groups.reduce((acc, g) => acc + g.unread, 0), [groups])
 
   const selectGroup = (id: string) => {
@@ -186,11 +419,102 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           ? {
             ...g,
             unread: tab === 'messages' && activeGroupId === groupId ? 0 : g.unread + (msg.isMe ? 0 : 1),
-            messages: [...g.messages, msg],
+            messages: g.messages.some((m) => m.id === msg.id) ? g.messages : [...g.messages, msg],
           }
           : g,
       ),
     )
+    if (isLiveDb && supabaseUserId) {
+      void dbSendMessage(groupId, msg, supabaseUserId)
+    }
+  }
+
+  const handlePersistMessagePatch = (
+    msgId: string,
+    patch: { reactions?: Record<string, string[]>; deleted?: boolean; text?: string },
+  ) => {
+    if (isLiveDb && supabaseUserId) {
+      void dbUpdateMessage(msgId, patch)
+    }
+  }
+
+  const handleCreateGroup = (group: ChatGroup) => {
+    setGroups((prev) => [group, ...prev])
+    if (isLiveDb && supabaseUserId) {
+      const uuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      const memberIds = [
+        { userId: supabaseUserId, role: 'Admin', isAdmin: true },
+        ...group.members
+          .filter((m) => m.id && m.id !== supabaseUserId && uuidLike.test(m.id))
+          .map((m) => ({ userId: m.id!, role: m.role || 'Member', isAdmin: false })),
+      ]
+      void dbCreateConversation({
+        id: group.id,
+        name: group.name,
+        subtitle: group.subtitle,
+        description: group.description,
+        avatar: group.avatar,
+        isDirect: group.isDirect,
+        createdBy: supabaseUserId,
+        memberIds,
+      })
+    }
+  }
+
+  const respondToJoinRequest = async (req: IncomingJoinRequest, status: 'accepted' | 'declined') => {
+    setIncomingRequests((prev) => prev.map((r) => (r.id === req.id ? { ...r, status } : r)))
+    if (supabaseUserId && isLiveDb) {
+      await dbRespondToRequest(req.id, status)
+    }
+    if (status === 'accepted') {
+      const proj = projects.find((p) => p.id === req.projectId)
+      if (proj) {
+        const nextCount = Math.min(proj.maxMembers, proj.membersCount + 1)
+        setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, membersCount: nextCount } : p)))
+        if (supabaseUserId && isLiveDb) {
+          void dbUpdateProjectMembersCount(proj.id, nextCount)
+          // Ensure project conversation EXISTS in Supabase BEFORE adding accepted teammate!
+          const created = await dbCreateConversation({
+            id: proj.id,
+            projectId: proj.id,
+            name: proj.title,
+            subtitle: `${proj.college} · Team chat`,
+            description: proj.summary,
+            avatar: proj.image,
+            isDirect: false,
+            createdBy: supabaseUserId,
+            memberIds: [
+              { userId: supabaseUserId, role: 'Admin', isAdmin: true },
+              { userId: req.userId, role: req.applicantSkills[0] || 'Member', isAdmin: false },
+            ],
+          })
+          if (!created) {
+            await dbAddMemberToConversation(proj.id, req.userId, req.applicantSkills[0] || 'Member')
+          } else {
+            await dbAddMemberToConversation(proj.id, req.userId, req.applicantSkills[0] || 'Member')
+          }
+          // Send a real system message so both accounts see the chat immediately
+          await dbSendMessage(
+            proj.id,
+            {
+              id: `sys-${Date.now()}`,
+              senderName: 'System',
+              senderCollege: '',
+              senderAvatar: null,
+              text: `${req.applicantName} joined ${proj.title}! Say hello 👋`,
+              time: 'Now',
+              system: true,
+            },
+            supabaseUserId,
+          )
+          const refreshed = await dbFetchConversations(supabaseUserId, PROJECT_COVERS)
+          if (refreshed !== null) setGroups(refreshed)
+        }
+      }
+      notify(`${req.applicantName} joined your team!`)
+    } else {
+      notify(`Request from ${req.applicantName} declined`)
+    }
   }
 
   const openProjectChat = (project: ProjectItem) => {
@@ -205,24 +529,42 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         avatar: project.image,
         unread: 0,
         members: [
-          { name: user.name, college: user.college || 'Student', role: 'You', avatar: user.photo, online: true },
+          { id: supabaseUserId ?? 'me', name: user.name, college: user.college || 'Student', role: 'You', avatar: user.photo, online: true },
           ...(project.isMine
             ? []
             : [{ name: project.ownerName, college: project.college, role: 'Lead', avatar: project.ownerAvatar, online: true }]),
         ],
-        messages: [
-          {
-            id: `init-${Date.now()}`,
-            senderName: project.ownerName,
-            senderCollege: project.college,
-            senderAvatar: project.ownerAvatar,
-            text: `Welcome to the ${project.title} group chat!`,
-            time: 'Now',
-          },
-        ],
+        messages: [],
       }
-      setGroups((prev) => [created, ...prev])
+      handleCreateGroup(created)
       setActiveGroupId(created.id)
+    }
+    // Sync any already-accepted teammates into the Supabase conversation so older chats work too
+    if (isLiveDb && supabaseUserId && project.isMine) {
+      const acceptedForProject = incomingRequests.filter((r) => r.projectId === project.id && r.status === 'accepted')
+      if (acceptedForProject.length > 0) {
+        void (async () => {
+          await dbCreateConversation({
+            id: project.id,
+            projectId: project.id,
+            name: project.title,
+            subtitle: `${project.college} · Team chat`,
+            description: project.summary,
+            avatar: project.image,
+            isDirect: false,
+            createdBy: supabaseUserId,
+            memberIds: [
+              { userId: supabaseUserId, role: 'Admin', isAdmin: true },
+              ...acceptedForProject.map((r) => ({ userId: r.userId, role: r.applicantSkills[0] || 'Member', isAdmin: false })),
+            ],
+          })
+          for (const r of acceptedForProject) {
+            await dbAddMemberToConversation(project.id, r.userId, r.applicantSkills[0] || 'Member')
+          }
+          const refreshed = await dbFetchConversations(supabaseUserId, PROJECT_COVERS)
+          if (refreshed !== null) setGroups(refreshed)
+        })()
+      }
     }
     setTab('messages')
   }
@@ -230,10 +572,19 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const toggleRequestJoin = (project: ProjectItem) => {
     if (requestedIds.includes(project.id)) {
       setRequestedIds((ids) => ids.filter((id) => id !== project.id))
+      if (supabaseUserId) void dbWithdrawJoinRequest(project.id, supabaseUserId)
       notify(`Request withdrawn from "${project.title}"`)
       return
     }
     setRequestedIds((ids) => [...ids, project.id])
+    if (supabaseUserId) {
+      void dbRequestJoinProject(project.id, supabaseUserId, joinNote.trim()).then((ok) => {
+        if (!ok) {
+          setRequestedIds((ids) => ids.filter((id) => id !== project.id))
+          notify('Could not send join request. Please try again.')
+        }
+      })
+    }
     notify(`Join request sent to ${project.ownerName} (${project.college})`)
     setJoinNote('')
     setSelectedProject(null)
@@ -242,9 +593,11 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const toggleInvite = (id: string, name: string) => {
     if (invitedIds.includes(id)) {
       setInvitedIds((list) => list.filter((x) => x !== id))
+      if (supabaseUserId) void dbRemoveTeamInvite(supabaseUserId, id)
       notify(`Invite removed for ${name}`)
     } else {
       setInvitedIds((list) => [...list, id])
+      if (supabaseUserId) void dbSendTeamInvite(supabaseUserId, id, name)
       notify(`Team invite sent to ${name}`)
     }
   }
@@ -281,6 +634,24 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       isMine: true,
     }
     setProjects((prev) => [nextProject, ...prev])
+    if (supabaseUserId) {
+      void dbCreateProject(nextProject, supabaseUserId).then(async (saved) => {
+        if (saved) {
+          await dbCreateConversation({
+            id: nextProject.id,
+            projectId: nextProject.id,
+            name: nextProject.title,
+            subtitle: `${nextProject.college} · Team chat`,
+            description: nextProject.summary,
+            avatar: nextProject.image,
+            isDirect: false,
+            createdBy: supabaseUserId,
+            memberIds: [{ userId: supabaseUserId, role: 'Admin', isAdmin: true }],
+          })
+          notify(`"${nextProject.title}" saved to Supabase!`)
+        }
+      })
+    }
     setGroups((prev) => [
       {
         id: nextProject.id,
@@ -305,7 +676,24 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   }
 
   const saveProfile = () => {
-    onUpdateUser({ ...user, college: editCollege.trim() || user.college, skills: editSkills })
+    const nextCollege = editCollege.trim() || user.college
+    onUpdateUser({ ...user, college: nextCollege, skills: editSkills })
+    if (supabaseUserId) {
+      void dbUpsertProfile({
+        id: supabaseUserId,
+        email: user.email,
+        name: user.name,
+        username: user.username,
+        college: nextCollege,
+        skills: editSkills,
+        bio: editBio.trim(),
+        github_url: editGithub.trim(),
+        avatar_url: user.photo,
+      }).then((saved) => {
+        notify(saved ? 'Profile saved to Supabase' : 'Profile updated locally')
+      })
+      return
+    }
     notify('Profile updated')
   }
 
@@ -466,8 +854,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             onSelectGroup={selectGroup}
             onSendMessage={sendMessageToGroup}
             onUpdateGroup={updateGroup}
-            onCreateGroup={(g) => setGroups((prev) => [g, ...prev])}
+            onCreateGroup={handleCreateGroup}
             onAddContact={(c) => setContacts((prev) => [c, ...prev])}
+            onPersistMessagePatch={handlePersistMessagePatch}
             onNotify={notify}
           />
         ) : (
@@ -745,6 +1134,76 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   className="mx-auto max-w-[960px] space-y-8"
                 >
                   <section>
+                    <h2 className="su-display text-[17px] font-bold mb-3.5">
+                      Incoming Join Requests ({incomingRequests.filter((r) => r.status === 'pending').length})
+                    </h2>
+                    {incomingRequests.length === 0 ? (
+                      <div className="cb-card p-6 text-center text-[13.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+                        No incoming join requests yet. Share your project ideas so students can apply!
+                      </div>
+                    ) : (
+                      <div className="space-y-3 mb-8">
+                        {incomingRequests.map((req) => {
+                          const proj = projects.find((p) => p.id === req.projectId)
+                          return (
+                            <div key={req.id} className="cb-card p-4 flex flex-wrap items-center gap-4">
+                              <Avatar src={req.applicantAvatar} name={req.applicantName} size={44} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="su-display text-[15px] font-bold">{req.applicantName}</span>
+                                  <span className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                                    {req.applicantCollege}
+                                  </span>
+                                  {proj && (
+                                    <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}>
+                                      {proj.title}
+                                    </span>
+                                  )}
+                                </div>
+                                {req.note && (
+                                  <p className="mt-1 text-[12.5px]" style={{ color: 'var(--cb-ink-2)' }}>
+                                    “{req.note}”
+                                  </p>
+                                )}
+                              </div>
+                              {req.status === 'pending' ? (
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    className="cb-btn-primary"
+                                    style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                    onClick={() => void respondToJoinRequest(req, 'accepted')}
+                                  >
+                                    Accept
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cb-btn-ghost"
+                                    style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                    onClick={() => void respondToJoinRequest(req, 'declined')}
+                                  >
+                                    Decline
+                                  </button>
+                                </div>
+                              ) : (
+                                <span
+                                  className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold capitalize shrink-0"
+                                  style={{
+                                    background: req.status === 'accepted' ? 'rgba(22,163,74,0.12)' : 'rgba(148,163,184,0.18)',
+                                    color: req.status === 'accepted' ? '#15803d' : '#475569',
+                                  }}
+                                >
+                                  {req.status}
+                                </span>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  <section>
                     <div className="flex items-center justify-between mb-3.5">
                       <h2 className="su-display text-[17px] font-bold">Projects You Posted ({myProjects.length})</h2>
                       <button type="button" className="cb-btn-ghost" style={{ height: 34 }} onClick={() => setShowPostModal(true)}>
@@ -782,6 +1241,46 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                             <span className="text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--cb-ink-2)' }}>
                               {p.membersCount}/{p.maxMembers} members
                             </span>
+                            <button type="button" className="cb-btn-primary shrink-0" style={{ height: 34, padding: '0 13px', fontSize: 12.5 }} onClick={() => setWorkspaceProject(p)}>
+                              <LayersIcon size={14} /> Workspace
+                            </button>
+                            <button type="button" className="cb-btn-ghost shrink-0" style={{ height: 34 }} onClick={() => openProjectChat(p)}>
+                              <MessageIcon size={14} /> Open Chat
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section>
+                    <h2 className="su-display text-[17px] font-bold mb-3.5">Joined Teams ({joinedProjects.length})</h2>
+                    {joinedProjects.length === 0 ? (
+                      <div className="cb-card p-6 text-[13.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+                        Once a project owner accepts your join request, your team will appear here with live group chat.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {joinedProjects.map((p) => (
+                          <div key={p.id} className="cb-card p-4 flex items-center gap-4">
+                            <img src={p.image} alt={p.title} className="h-16 w-24 rounded-xl object-cover shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <h3 className="su-display text-[15.5px] font-bold truncate">{p.title}</h3>
+                                <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'rgba(22,163,74,0.12)', color: '#15803d' }}>
+                                  Member
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[12.5px] truncate" style={{ color: 'var(--cb-ink-2)' }}>
+                                {p.college} · Lead: {p.ownerName}
+                              </p>
+                            </div>
+                            <span className="text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--cb-ink-2)' }}>
+                              {p.membersCount}/{p.maxMembers} members
+                            </span>
+                            <button type="button" className="cb-btn-primary shrink-0" style={{ height: 34, padding: '0 13px', fontSize: 12.5 }} onClick={() => setWorkspaceProject(p)}>
+                              <LayersIcon size={14} /> Workspace
+                            </button>
                             <button type="button" className="cb-btn-ghost shrink-0" style={{ height: 34 }} onClick={() => openProjectChat(p)}>
                               <MessageIcon size={14} /> Open Chat
                             </button>
@@ -1067,6 +1566,23 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               </div>
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Team Workspace Modal (Project Links + Shared Task Board) */}
+      <AnimatePresence>
+        {workspaceProject && (
+          <TeamWorkspace
+            project={projects.find((p) => p.id === workspaceProject.id) ?? workspaceProject}
+            userId={supabaseUserId}
+            userName={user.name}
+            onClose={() => setWorkspaceProject(null)}
+            onOpenChat={openProjectChat}
+            onUpdateProject={(projectId, patch) => {
+              setProjects((prev) => prev.map((p) => (p.id === projectId ? { ...p, ...patch } : p)))
+            }}
+            onNotify={notify}
+          />
         )}
       </AnimatePresence>
 

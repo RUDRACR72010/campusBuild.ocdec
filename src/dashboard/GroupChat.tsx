@@ -40,6 +40,7 @@ interface GroupChatProps {
   onUpdateGroup: (groupId: string, updater: (g: ChatGroup) => ChatGroup) => void
   onCreateGroup: (group: ChatGroup) => void
   onAddContact: (contact: TeammateItem) => void
+  onPersistMessagePatch?: (msgId: string, patch: { reactions?: Record<string, string[]>; deleted?: boolean; text?: string }) => void
   onNotify: (msg: string) => void
 }
 
@@ -53,6 +54,7 @@ export function GroupChat({
   onUpdateGroup,
   onCreateGroup,
   onAddContact,
+  onPersistMessagePatch,
   onNotify,
 }: GroupChatProps) {
   const [filter, setFilter] = useState('')
@@ -64,7 +66,7 @@ export function GroupChat({
   const [showMsgSearch, setShowMsgSearch] = useState(false)
   const [msgQuery, setMsgQuery] = useState('')
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null)
-  const [typingGroupId, setTypingGroupId] = useState<string | null>(null)
+  const [typingGroupId] = useState<string | null>(null)
 
   // Modals
   const [showNewGroup, setShowNewGroup] = useState(false)
@@ -74,7 +76,7 @@ export function GroupChat({
   // New group state
   const [newName, setNewName] = useState('')
   const [newDesc, setNewDesc] = useState('')
-  const [pickedIds, setPickedIds] = useState<string[]>(['t1', 't3'])
+  const [pickedIds, setPickedIds] = useState<string[]>([])
 
   // Add person form state
   const [personName, setPersonName] = useState('')
@@ -133,45 +135,24 @@ export function GroupChat({
     if (!customText) setDraft('')
     setShowEmoji(false)
     setReplyingTo(null)
-
-    const replier = activeGroup.members.find((m) => m.name !== user.name)
-    if (replier) {
-      setTypingGroupId(targetId)
-      window.setTimeout(() => {
-        setTypingGroupId((cur) => (cur === targetId ? null : cur))
-        const replies = [
-          'Sounds great! Let’s sync on GitHub later today.',
-          'Got it 👍 I’ll update my part and share a preview link.',
-          'Nice idea! I can take care of this sprint task.',
-          'Agreed — moving this forward! 🚀',
-        ]
-        onSendMessage(targetId, {
-          id: `r-${Date.now()}`,
-          senderName: replier.name,
-          senderCollege: replier.college,
-          senderAvatar: replier.avatar,
-          text: replies[Math.floor(Math.random() * replies.length)]!,
-          time: nowTime(),
-        })
-      }, 1500)
-    }
   }
 
   const toggleReaction = (msgId: string, emoji: string) => {
     if (!activeGroup) return
+    const targetMsg = activeGroup.messages.find((m) => m.id === msgId)
+    if (!targetMsg) return
+    const cur = targetMsg.reactions?.[emoji] ?? []
+    const has = cur.includes(user.name)
+    const nextList = has ? cur.filter((x) => x !== user.name) : [...cur, user.name]
+    const nextReactions = { ...(targetMsg.reactions ?? {}) }
+    if (nextList.length === 0) delete nextReactions[emoji]
+    else nextReactions[emoji] = nextList
+
     onUpdateGroup(activeGroup.id, (g) => ({
       ...g,
-      messages: g.messages.map((m) => {
-        if (m.id !== msgId) return m
-        const cur = m.reactions?.[emoji] ?? []
-        const has = cur.includes(user.name)
-        const nextList = has ? cur.filter((x) => x !== user.name) : [...cur, user.name]
-        const nextReactions = { ...(m.reactions ?? {}) }
-        if (nextList.length === 0) delete nextReactions[emoji]
-        else nextReactions[emoji] = nextList
-        return { ...m, reactions: nextReactions }
-      }),
+      messages: g.messages.map((m) => (m.id === msgId ? { ...m, reactions: nextReactions } : m)),
     }))
+    onPersistMessagePatch?.(msgId, { reactions: nextReactions })
   }
 
   const deleteMessage = (msgId: string) => {
@@ -182,6 +163,7 @@ export function GroupChat({
         m.id === msgId ? { ...m, deleted: true, text: 'This message was deleted', reactions: undefined } : m,
       ),
     }))
+    onPersistMessagePatch?.(msgId, { deleted: true, text: 'This message was deleted', reactions: {} })
   }
 
   const createGroup = () => {
