@@ -147,6 +147,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [showPostModal, setShowPostModal] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [showNotifMenu, setShowNotifMenu] = useState(false)
+  const [seenNotifIds, setSeenNotifIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('cb_seen_notifs_v1')
+      return saved ? (JSON.parse(saved) as string[]) : []
+    } catch {
+      return []
+    }
+  })
   const [toast, setToast] = useState<string | null>(null)
 
   // Post idea form
@@ -442,6 +450,34 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
     return items
   }, [incomingRequests, acceptedProjectIds, projects, groups])
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !seenNotifIds.includes(n.id)).length,
+    [notifications, seenNotifIds],
+  )
+
+  const markNotifSeen = (id: string) => {
+    setSeenNotifIds((prev) => {
+      if (prev.includes(id)) return prev
+      const next = [...prev, id]
+      try {
+        localStorage.setItem('cb_seen_notifs_v1', JSON.stringify(next))
+      } catch {
+        /* ignore */
+      }
+      return next
+    })
+  }
+
+  const markAllNotifsSeen = () => {
+    const next = Array.from(new Set([...seenNotifIds, ...notifications.map((n) => n.id)]))
+    setSeenNotifIds(next)
+    try {
+      localStorage.setItem('cb_seen_notifs_v1', JSON.stringify(next))
+    } catch {
+      /* ignore */
+    }
+  }
 
   const handleAvatarUpload = async (file: File | undefined) => {
     if (!file) return
@@ -881,12 +917,12 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               aria-label="Notifications"
             >
               <BellIcon size={16} />
-              {notifications.length > 0 && (
+              {unreadNotifCount > 0 && (
                 <span
                   className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold text-white grid place-items-center"
                   style={{ background: '#EF4444' }}
                 >
-                  {notifications.length}
+                  {unreadNotifCount}
                 </span>
               )}
             </button>
@@ -902,9 +938,19 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                 >
                   <div className="px-3 py-2 border-b mb-1 flex items-center justify-between" style={{ borderColor: 'var(--cb-line)' }}>
                     <span className="text-[13px] font-semibold">Notifications</span>
-                    <span className="text-[11px] font-medium" style={{ color: 'var(--cb-ink-3)' }}>
-                      {notifications.length} new
-                    </span>
+                    {unreadNotifCount > 0 ? (
+                      <button
+                        type="button"
+                        className="text-[11px] font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                        onClick={markAllNotifsSeen}
+                      >
+                        Mark all read
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-medium" style={{ color: 'var(--cb-ink-3)' }}>
+                        All read
+                      </span>
+                    )}
                   </div>
                   {notifications.length === 0 ? (
                     <div className="px-3 py-5 text-center text-[12.5px]" style={{ color: 'var(--cb-ink-3)' }}>
@@ -912,22 +958,33 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     </div>
                   ) : (
                     <div className="max-h-[260px] overflow-y-auto space-y-1">
-                      {notifications.map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 transition cursor-pointer"
-                          onClick={() => {
-                            setTab(n.target)
-                            setShowNotifMenu(false)
-                          }}
-                        >
-                          <div className="text-[12.5px] font-semibold truncate">{n.title}</div>
-                          <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
-                            {n.subtitle}
-                          </div>
-                        </button>
-                      ))}
+                      {notifications.map((n) => {
+                        const isUnread = !seenNotifIds.includes(n.id)
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 transition cursor-pointer flex items-start gap-2.5"
+                            style={{ background: isUnread ? 'rgba(37,99,235,0.06)' : 'transparent' }}
+                            onClick={() => {
+                              markNotifSeen(n.id)
+                              setTab(n.target)
+                              setShowNotifMenu(false)
+                            }}
+                          >
+                            <span
+                              className="mt-1.5 size-2 rounded-full shrink-0"
+                              style={{ background: isUnread ? '#2563EB' : 'transparent' }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[12.5px] font-semibold truncate">{n.title}</div>
+                              <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                                {n.subtitle}
+                              </div>
+                            </div>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                 </motion.div>
