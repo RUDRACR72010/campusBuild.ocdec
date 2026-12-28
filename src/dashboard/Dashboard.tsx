@@ -30,10 +30,13 @@ import {
   type MessageRow,
 } from '../lib/supabaseDb'
 import { getSupabaseClient } from '../lib/supabaseClient'
+import { uploadCampusImage } from '../lib/supabaseStorage'
 import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type ProjectItem, type TeammateItem } from './data'
 import { GroupChat } from './GroupChat'
 import { TeamWorkspace } from './TeamWorkspace'
 import {
+  BellIcon,
+  CameraIcon,
   CheckIcon,
   CompassIcon,
   GithubIcon,
@@ -143,11 +146,15 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [joinNote, setJoinNote] = useState('')
   const [showPostModal, setShowPostModal] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
+  const [showNotifMenu, setShowNotifMenu] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
   // Post idea form
   const [ideaTitle, setIdeaTitle] = useState('')
   const [ideaSummary, setIdeaSummary] = useState('')
+  const [ideaCoverUrl, setIdeaCoverUrl] = useState<string>('')
+  const [uploadingCover, setUploadingCover] = useState(false)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [ideaMax, setIdeaMax] = useState(4)
   const [slotSkills, setSlotSkills] = useState<string[]>(['Backend', 'UI/UX', 'AI / ML', 'App Dev', 'DevOps'])
   const [customSlotSkills, setCustomSlotSkills] = useState<string[]>(['', '', '', '', ''])
@@ -403,6 +410,78 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   )
   const totalUnread = useMemo(() => groups.reduce((acc, g) => acc + g.unread, 0), [groups])
 
+  const notifications = useMemo(() => {
+    const items: { id: string; title: string; subtitle: string; target: DashboardTab }[] = []
+    for (const r of incomingRequests.filter((x) => x.status === 'pending')) {
+      const proj = projects.find((p) => p.id === r.projectId)
+      items.push({
+        id: `req-${r.id}`,
+        title: `${r.applicantName} requested to join`,
+        subtitle: proj ? proj.title : 'Your project',
+        target: 'teams',
+      })
+    }
+    for (const pid of acceptedProjectIds) {
+      const proj = projects.find((p) => p.id === pid)
+      if (proj) {
+        items.push({
+          id: `acc-${pid}`,
+          title: `You were accepted into ${proj.title}`,
+          subtitle: 'Open Team Workspace or Group Chat',
+          target: 'teams',
+        })
+      }
+    }
+    for (const g of groups.filter((x) => x.unread > 0)) {
+      items.push({
+        id: `msg-${g.id}`,
+        title: `${g.unread} new message${g.unread > 1 ? 's' : ''} in ${g.name}`,
+        subtitle: g.subtitle || 'Group Chat',
+        target: 'messages',
+      })
+    }
+    return items
+  }, [incomingRequests, acceptedProjectIds, projects, groups])
+
+  const handleAvatarUpload = async (file: File | undefined) => {
+    if (!file) return
+    setUploadingAvatar(true)
+    const { url, mode, error } = await uploadCampusImage('avatars', file, supabaseUserId)
+    setUploadingAvatar(false)
+    if (error || !url) {
+      notify(error || 'Could not upload photo')
+      return
+    }
+    onUpdateUser({ ...user, photo: url })
+    if (supabaseUserId) {
+      void dbUpsertProfile({
+        id: supabaseUserId,
+        email: user.email,
+        name: user.name,
+        username: user.username,
+        college: editCollege.trim() || user.college,
+        skills: editSkills,
+        bio: editBio.trim(),
+        github_url: editGithub.trim(),
+        avatar_url: url,
+      })
+    }
+    notify(mode === 'storage' ? 'Profile photo uploaded!' : 'Profile photo updated!')
+  }
+
+  const handleCoverUpload = async (file: File | undefined) => {
+    if (!file) return
+    setUploadingCover(true)
+    const { url, mode, error } = await uploadCampusImage('project-covers', file, supabaseUserId)
+    setUploadingCover(false)
+    if (error || !url) {
+      notify(error || 'Could not upload cover image')
+      return
+    }
+    setIdeaCoverUrl(url)
+    notify(mode === 'storage' ? 'Cover image uploaded!' : 'Cover image attached!')
+  }
+
   const selectGroup = (id: string) => {
     setActiveGroupId(id)
     setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, unread: 0 } : g)))
@@ -619,7 +698,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       title: ideaTitle.trim(),
       summary: ideaSummary.trim(),
       description: ideaSummary.trim(),
-      image: PROJECT_COVERS[projects.length % PROJECT_COVERS.length]!,
+      image: ideaCoverUrl || PROJECT_COVERS[projects.length % PROJECT_COVERS.length]!,
       college: user.college || 'Your College',
       ownerName: user.name,
       ownerHandle: user.username,
@@ -667,6 +746,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     setActiveGroupId(nextProject.id)
     setIdeaTitle('')
     setIdeaSummary('')
+    setIdeaCoverUrl('')
     setIdeaMax(4)
     setSlotSkills(['Backend', 'UI/UX', 'AI / ML', 'App Dev', 'DevOps'])
     setCustomSlotSkills(['', '', '', '', ''])
@@ -788,11 +868,82 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             <span>Post Idea</span>
           </button>
 
+          {/* Live Notifications Bell */}
+          <div className="relative">
+            <button
+              type="button"
+              className="grid size-9 place-items-center rounded-full border bg-white cursor-pointer hover:bg-slate-50 transition relative"
+              style={{ borderColor: 'var(--cb-line)', color: 'var(--cb-ink-2)' }}
+              onClick={() => {
+                setShowNotifMenu((s) => !s)
+                setShowProfileMenu(false)
+              }}
+              aria-label="Notifications"
+            >
+              <BellIcon size={16} />
+              {notifications.length > 0 && (
+                <span
+                  className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold text-white grid place-items-center"
+                  style={{ background: '#EF4444' }}
+                >
+                  {notifications.length}
+                </span>
+              )}
+            </button>
+
+            <AnimatePresence>
+              {showNotifMenu && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  className="cb-profile-menu"
+                  style={{ width: 290, right: 0 }}
+                >
+                  <div className="px-3 py-2 border-b mb-1 flex items-center justify-between" style={{ borderColor: 'var(--cb-line)' }}>
+                    <span className="text-[13px] font-semibold">Notifications</span>
+                    <span className="text-[11px] font-medium" style={{ color: 'var(--cb-ink-3)' }}>
+                      {notifications.length} new
+                    </span>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <div className="px-3 py-5 text-center text-[12.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+                      All caught up! Join requests and messages will appear here.
+                    </div>
+                  ) : (
+                    <div className="max-h-[260px] overflow-y-auto space-y-1">
+                      {notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 transition cursor-pointer"
+                          onClick={() => {
+                            setTab(n.target)
+                            setShowNotifMenu(false)
+                          }}
+                        >
+                          <div className="text-[12.5px] font-semibold truncate">{n.title}</div>
+                          <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                            {n.subtitle}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
           <div className="relative">
             <button
               type="button"
               className="cb-profile-pill"
-              onClick={() => setShowProfileMenu((s) => !s)}
+              onClick={() => {
+                setShowProfileMenu((s) => !s)
+                setShowNotifMenu(false)
+              }}
               aria-label="Profile menu"
             >
               <Avatar src={user.photo} name={user.name} size={30} />
@@ -1334,11 +1485,24 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     <div className="h-24" style={{ background: 'linear-gradient(125deg, #0f172a 0%, #1d4ed8 65%, #3b82f6 100%)' }} />
                     <div className="px-7 pb-7">
                       <div className="-mt-11 flex items-end justify-between gap-4">
-                        <div className="rounded-full p-1 bg-white shadow-md">
+                        <div className="relative rounded-full p-1 bg-white shadow-md">
                           <Avatar src={user.photo} name={user.name} size={78} />
+                          <label
+                            className="absolute bottom-1 right-1 grid size-7 place-items-center rounded-full bg-[#2563EB] text-white shadow cursor-pointer hover:bg-[#1D4ED8] transition"
+                            title="Change profile photo"
+                          >
+                            <CameraIcon size={13} />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={uploadingAvatar}
+                              onChange={(e) => void handleAvatarUpload(e.target.files?.[0])}
+                            />
+                          </label>
                         </div>
                         <span className="rounded-full px-3 py-1 text-[12px] font-semibold" style={{ background: 'rgba(22,163,74,0.1)', color: '#15803d' }}>
-                          ✓ Verified student
+                          {uploadingAvatar ? 'Uploading…' : '✓ Verified student'}
                         </span>
                       </div>
 
@@ -1644,6 +1808,31 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     onChange={(e) => setIdeaSummary(e.target.value)}
                     placeholder="Describe what you're building and what you've already completed..."
                   />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                    Cover Image (Optional)
+                  </label>
+                  <div className="flex items-center gap-3">
+                    {ideaCoverUrl ? (
+                      <img src={ideaCoverUrl} alt="Cover preview" className="h-14 w-24 rounded-xl object-cover border shrink-0" style={{ borderColor: 'var(--cb-line)' }} />
+                    ) : (
+                      <div className="h-14 w-24 rounded-xl border border-dashed grid place-items-center text-[11px] shrink-0" style={{ borderColor: 'var(--cb-line)', color: 'var(--cb-ink-3)' }}>
+                        Default
+                      </div>
+                    )}
+                    <label className="cb-btn-ghost cursor-pointer" style={{ height: 34, fontSize: 12.5 }}>
+                      <CameraIcon size={14} />
+                      <span>{uploadingCover ? 'Uploading…' : ideaCoverUrl ? 'Change Image' : 'Upload Cover'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={uploadingCover}
+                        onChange={(e) => void handleCoverUpload(e.target.files?.[0])}
+                      />
+                    </label>
+                  </div>
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
