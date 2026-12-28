@@ -18,6 +18,7 @@ import { Logo } from './signup-flow-web/parts'
 import { Dashboard } from './dashboard/Dashboard'
 import { MobileAuth } from './components/MobileAuth'
 import { LandingPage } from './components/LandingPage'
+import { BoyLoginIntro } from './components/BoyLoginIntro'
 import type { DashboardTab } from './dashboard/data'
 
 const SESSION_KEY = 'cb_session_v1'
@@ -301,16 +302,18 @@ function App() {
           transition={{ duration: 0.2 }}
           style={{ width: '100vw', height: '100dvh', overflowY: 'auto' }}
         >
-          <MobileAuth
-            onAccount={(acc) => {
-              setAccount(acc)
-              saveSession(acc)
-            }}
-            onOpenDashboard={() => {
-              setInitialTab('discover')
-              setInDashboard(true)
-            }}
-          />
+          <BoyLoginIntro>
+            <MobileAuth
+              onAccount={(acc) => {
+                setAccount(acc)
+                saveSession(acc)
+              }}
+              onOpenDashboard={() => {
+                setInitialTab('discover')
+                setInDashboard(true)
+              }}
+            />
+          </BoyLoginIntro>
         </motion.div>
       ) : (
         <motion.div
@@ -321,34 +324,38 @@ function App() {
           exit={{ opacity: 0, scale: 0.98 }}
           transition={{ duration: 0.22 }}
         >
-          <div
-            className="cb-stage"
-            style={{
-              width: PAGE_W * scale,
-              height: PAGE_H * scale,
-            }}
-          >
-            <div
-              style={{
-                width: PAGE_W,
-                height: PAGE_H,
-                transform: `scale(${scale})`,
-                transformOrigin: 'top left',
-              }}
-            >
-              <SignupFlowWeb
-                accent="#2563EB"
-                onAccount={(acc) => {
-                  setAccount(acc)
-                  saveSession(acc)
+          <BoyLoginIntro>
+            <div className="h-full w-full grid place-items-center">
+              <div
+                className="cb-stage"
+                style={{
+                  width: PAGE_W * scale,
+                  height: PAGE_H * scale,
                 }}
-                onOpenDashboard={(tab) => {
-                  setInitialTab(tab)
-                  setInDashboard(true)
-                }}
-              />
+              >
+                <div
+                  style={{
+                    width: PAGE_W,
+                    height: PAGE_H,
+                    transform: `scale(${scale})`,
+                    transformOrigin: 'top left',
+                  }}
+                >
+                  <SignupFlowWeb
+                    accent="#2563EB"
+                    onAccount={(acc) => {
+                      setAccount(acc)
+                      saveSession(acc)
+                    }}
+                    onOpenDashboard={(tab) => {
+                      setInitialTab(tab)
+                      setInDashboard(true)
+                    }}
+                  />
+                </div>
+              </div>
             </div>
-          </div>
+          </BoyLoginIntro>
         </motion.div>
       )}
     </AnimatePresence>
