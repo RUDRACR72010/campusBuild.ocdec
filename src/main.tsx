@@ -88,14 +88,14 @@ function ResetPasswordScreen({ token, onDone }: { token: string; onDone: () => v
           Set a new password
         </h1>
         <p className="mt-1.5 text-[14px] text-[#475569]">
-          Choose a strong password (8+ characters) for your account.
+          Choose a strong password for your account.
         </p>
 
         <div className="mt-5 space-y-3">
           <input
             type="password"
             className="w-full rounded-[14px] border border-slate-200 bg-slate-50 px-4 py-3.5 text-[14.5px] outline-none focus:border-[#2563EB] focus:bg-white focus:ring-4 focus:ring-blue-500/15"
-            placeholder="New password (8+ chars)"
+            placeholder="New password"
             value={pw}
             onChange={(e) => setPw(e.target.value)}
           />

@@ -58,8 +58,12 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
   }
 
   const handleSendOtp = async () => {
-    if (!name.trim() || !email.trim() || password.length < 8) {
-      setErr('Enter your name, email, and a password (8+ chars).')
+    if (!name.trim() || !email.trim() || !password) {
+      setErr('Enter your name, email, and password.')
+      return
+    }
+    if (password.length < 8) {
+      setErr('Please choose a stronger password.')
       return
     }
     setErr('')
@@ -70,13 +74,13 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
       setErr(res.error || 'Could not send verification code.')
       return
     }
-    setInfo(res.mode === 'email' ? `We sent a 6-digit code to ${email.trim()}.` : 'Demo code: 482913')
+    setInfo(res.mode === 'email' ? `We sent a verification code to ${email.trim()}.` : 'Demo code: 482913')
     setStep('verify')
   }
 
   const handleVerifyOtp = async () => {
     if (otp.trim().length < 6) {
-      setErr('Enter the 6-digit verification code.')
+      setErr('Enter the verification code sent to your email.')
       return
     }
     setErr('')
@@ -398,14 +402,14 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
                   <input
                     type="email"
                     className="w-full rounded-[14px] border border-slate-200 bg-slate-50 px-4 py-3 text-[16px] outline-none focus:border-[#2563EB] focus:bg-white"
-                    placeholder="College or personal email"
+                    placeholder="Email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
                   <input
                     type="password"
                     className="w-full rounded-[14px] border border-slate-200 bg-slate-50 px-4 py-3 text-[16px] outline-none focus:border-[#2563EB] focus:bg-white"
-                    placeholder="Password (8+ characters)"
+                    placeholder="Password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
@@ -437,11 +441,13 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
                 {info && <p className="mt-1 text-[13.5px] text-[#475569]">{info}</p>}
 
                 <input
-                  className="mt-5 w-full rounded-[14px] border border-slate-200 bg-slate-50 px-4 py-3 text-center text-[20px] tracking-[0.25em] font-bold outline-none focus:border-[#2563EB] focus:bg-white"
-                  placeholder="000000"
-                  maxLength={6}
+                  className="mt-5 w-full rounded-[14px] border border-slate-200 bg-slate-50 px-4 py-3 text-center text-[20px] tracking-[0.22em] font-bold outline-none focus:border-[#2563EB] focus:bg-white"
+                  placeholder="00000000"
+                  maxLength={8}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   value={otp}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
                 />
 
                 {err && <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-600">{err}</div>}
