@@ -437,6 +437,21 @@ create policy "Team members and owners can delete tasks"
 
 grant select, insert, update, delete on public.project_tasks to authenticated;
 
+-- ----------------------------------------------------------------------------
+-- 6C. PROFILE SOCIAL LINKS + FRIEND REQUEST ACCEPT/DECLINE POLICY
+-- ----------------------------------------------------------------------------
+alter table public.profiles add column if not exists linkedin_url text not null default '';
+alter table public.profiles add column if not exists portfolio_url text not null default '';
+alter table public.profiles add column if not exists year_branch text not null default '';
+
+drop policy if exists "Recipients can respond to friend requests" on public.team_invites;
+create policy "Recipients can respond to friend requests"
+  on public.team_invites for update
+  to authenticated
+  using (auth.uid()::text = to_teammate_id);
+
+grant update on public.team_invites to authenticated;
+
 do $$
 begin
   if not exists (

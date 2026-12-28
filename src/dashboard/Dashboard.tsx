@@ -10,6 +10,7 @@ import {
   dbCreateProject,
   dbFetchConversations,
   dbFetchDirectoryProfiles,
+  dbFetchFriendData,
   dbFetchIncomingRequests,
   dbFetchInvitedIds,
   dbFetchMyRequests,
@@ -18,6 +19,7 @@ import {
   dbGetCurrentUserId,
   dbRemoveTeamInvite,
   dbRequestJoinProject,
+  dbRespondToFriendRequest,
   dbRespondToRequest,
   dbSendMessage,
   dbSendTeamInvite,
@@ -26,6 +28,7 @@ import {
   dbUpsertProfile,
   dbWithdrawJoinRequest,
   rowToChatMessage,
+  type FriendRequestItem,
   type IncomingJoinRequest,
   type MessageRow,
 } from '../lib/supabaseDb'
@@ -171,10 +174,31 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null)
   const [isLiveDb, setIsLiveDb] = useState(false)
   const [incomingRequests, setIncomingRequests] = useState<IncomingJoinRequest[]>([])
+  const [incomingFriends, setIncomingFriends] = useState<FriendRequestItem[]>([])
+  const [friendIds, setFriendIds] = useState<string[]>([])
   const [editCollege, setEditCollege] = useState(user.college)
   const [editSkills, setEditSkills] = useState<string[]>(user.skills)
   const [editBio, setEditBio] = useState('Building real-world student projects and looking to collaborate across colleges.')
   const [editGithub, setEditGithub] = useState(`github.com/${user.username}`)
+  const [editLinkedin, setEditLinkedin] = useState('')
+  const [editPortfolio, setEditPortfolio] = useState('')
+  const [editYearBranch, setEditYearBranch] = useState('')
+  const [editAvailability, setEditAvailability] = useState('Open to team up')
+
+  // Load extra profile fields from localStorage fallback
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`cb_profile_extra_v1_${user.email}`)
+      if (!raw) return
+      const saved = JSON.parse(raw) as Record<string, string>
+      if (saved.linkedin) setEditLinkedin(saved.linkedin)
+      if (saved.portfolio) setEditPortfolio(saved.portfolio)
+      if (saved.yearBranch) setEditYearBranch(saved.yearBranch)
+      if (saved.availability) setEditAvailability(saved.availability)
+    } catch {
+      /* ignore */
+    }
+  }, [user.email])
 
   // Hydrate real multi-user data from Supabase (profiles, projects, requests, invites, live conversations)
   useEffect(() => {
@@ -200,12 +224,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
 
       if (!uid) return
       const myIds = (remoteProjects ?? []).filter((p) => p.isMine).map((p) => p.id)
-      const [myReqs, invIds, profile, convs, incoming] = await Promise.all([
+      const [myReqs, invIds, profile, convs, incoming, friendData] = await Promise.all([
         dbFetchMyRequests(uid),
         dbFetchInvitedIds(uid),
         dbFetchProfile(uid),
         dbFetchConversations(uid, PROJECT_COVERS),
         dbFetchIncomingRequests(myIds),
+        dbFetchFriendData(uid),
       ])
       if (cancelled) return
       if (myReqs) {
@@ -213,6 +238,11 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
       }
       if (invIds) setInvitedIds(invIds)
+      if (friendData) {
+        setIncomingFriends(friendData.incoming)
+        setInvitedIds(friendData.sentPendingIds)
+        setFriendIds(friendData.friendIds)
+      }
       if (incoming) setIncomingRequests(incoming)
       if (convs !== null) {
         setGroups(convs)
@@ -223,6 +253,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         if (Array.isArray(profile.skills) && profile.skills.length > 0) setEditSkills(profile.skills)
         if (profile.bio) setEditBio(profile.bio)
         if (profile.github_url) setEditGithub(profile.github_url)
+        if (profile.linkedin_url) setEditLinkedin(profile.linkedin_url)
+        if (profile.portfolio_url) setEditPortfolio(profile.portfolio_url)
+        if (profile.year_branch) setEditYearBranch(profile.year_branch)
+        if (profile.availability) setEditAvailability(profile.availability)
       } else {
         // Ensure existing auth accounts also appear in the real Find Teammates directory
         void dbUpsertProfile({
@@ -439,6 +473,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           target: 'teams',
         })
       }
+    }
+    for (const f of incomingFriends) {
+      items.push({
+        id: `fr-${f.id}`,
+        title: `${f.name} sent you a friend request`,
+        subtitle: f.college,
+        target: 'teammates',
+      })
     }
     for (const g of groups.filter((x) => x.unread > 0)) {
       items.push({
@@ -709,12 +751,50 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     if (invitedIds.includes(id)) {
       setInvitedIds((list) => list.filter((x) => x !== id))
       if (supabaseUserId) void dbRemoveTeamInvite(supabaseUserId, id)
-      notify(`Invite removed for ${name}`)
+      notify(`Friend request cancelled for ${name}`)
     } else {
       setInvitedIds((list) => [...list, id])
       if (supabaseUserId) void dbSendTeamInvite(supabaseUserId, id, name)
-      notify(`Team invite sent to ${name}`)
+      notify(`Friend request sent to ${name}!`)
     }
+  }
+
+  const respondToFriend = async (req: FriendRequestItem, status: 'accepted' | 'declined') => {
+    setIncomingFriends((prev) => prev.filter((r) => r.id !== req.id))
+    if (supabaseUserId && isLiveDb) {
+      await dbRespondToFriendRequest(req.id, status)
+    }
+    if (status === 'accepted') {
+      setFriendIds((prev) => (prev.includes(req.fromUserId) ? prev : [...prev, req.fromUserId]))
+      notify(`You and ${req.name} are now friends!`)
+    } else {
+      notify(`Friend request from ${req.name} declined`)
+    }
+  }
+
+  const startFriendChat = (friend: TeammateItem) => {
+    const existing = groups.find((g) => g.isDirect && g.members.some((m) => m.id === friend.id || m.name === friend.name))
+    if (existing) {
+      selectGroup(existing.id)
+      setTab('messages')
+      return
+    }
+    const dm: ChatGroup = {
+      id: `dm-${[supabaseUserId ?? 'me', friend.id].sort().join('-')}`,
+      name: friend.name,
+      subtitle: `${friend.college} · Direct Message`,
+      avatar: friend.avatar || PROJECT_COVERS[0]!,
+      unread: 0,
+      isDirect: true,
+      members: [
+        { id: supabaseUserId ?? 'me', name: user.name, college: user.college || 'Student', role: 'You', avatar: user.photo, online: true },
+        { id: friend.id, name: friend.name, college: friend.college, role: friend.skills[0] || 'Friend', avatar: friend.avatar || null, online: true },
+      ],
+      messages: [],
+    }
+    handleCreateGroup(dm)
+    setActiveGroupId(dm.id)
+    setTab('messages')
   }
 
   const submitIdea = () => {
@@ -794,6 +874,19 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const saveProfile = () => {
     const nextCollege = editCollege.trim() || user.college
     onUpdateUser({ ...user, college: nextCollege, skills: editSkills })
+    try {
+      localStorage.setItem(
+        `cb_profile_extra_v1_${user.email}`,
+        JSON.stringify({
+          linkedin: editLinkedin.trim(),
+          portfolio: editPortfolio.trim(),
+          yearBranch: editYearBranch.trim(),
+          availability: editAvailability,
+        }),
+      )
+    } catch {
+      /* ignore */
+    }
     if (supabaseUserId) {
       void dbUpsertProfile({
         id: supabaseUserId,
@@ -804,9 +897,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         skills: editSkills,
         bio: editBio.trim(),
         github_url: editGithub.trim(),
+        linkedin_url: editLinkedin.trim(),
+        portfolio_url: editPortfolio.trim(),
+        year_branch: editYearBranch.trim(),
+        availability: editAvailability,
         avatar_url: user.photo,
       }).then((saved) => {
-        notify(saved ? 'Profile saved to Supabase' : 'Profile updated locally')
+        notify(saved ? 'Profile saved to Supabase!' : 'Profile updated locally')
       })
       return
     }
@@ -1212,23 +1309,40 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                               </div>
 
                               {project.isMine ? (
-                                <span className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold" style={{ background: 'var(--cb-field)', color: 'var(--cb-ink-2)' }}>
-                                  Your idea
-                                </span>
+                                <button
+                                  type="button"
+                                  className="cb-btn-ghost shrink-0"
+                                  style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
+                                  onClick={() => setTab('teams')}
+                                >
+                                  Manage
+                                </button>
+                              ) : acceptedProjectIds.includes(project.id) ? (
+                                <button
+                                  type="button"
+                                  className="cb-btn-primary shrink-0"
+                                  style={{ height: 34, padding: '0 12px', fontSize: 12.5, background: '#16a34a' }}
+                                  onClick={() => openProjectChat(project)}
+                                >
+                                  <MessageIcon size={13} /> Joined · Chat
+                                </button>
+                              ) : requested ? (
+                                <button
+                                  type="button"
+                                  className="cb-btn-ghost cb-btn-done shrink-0"
+                                  style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
+                                  onClick={() => toggleRequestJoin(project)}
+                                >
+                                  <CheckIcon size={13} /> Requested
+                                </button>
                               ) : (
                                 <button
                                   type="button"
-                                  className={`cb-btn-ghost ${requested ? 'cb-btn-done' : ''}`}
-                                  style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
-                                  onClick={() => (requested ? toggleRequestJoin(project) : setSelectedProject(project))}
+                                  className="cb-btn-primary shrink-0"
+                                  style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                  onClick={() => setSelectedProject(project)}
                                 >
-                                  {requested ? (
-                                    <>
-                                      <CheckIcon size={13} /> Requested
-                                    </>
-                                  ) : (
-                                    'Request to Join'
-                                  )}
+                                  Join Project
                                 </button>
                               )}
                             </div>
@@ -1268,9 +1382,51 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     ))}
                   </div>
 
+                  {incomingFriends.length > 0 && (
+                    <section className="mb-7">
+                      <h2 className="su-display text-[17px] font-bold mb-3">
+                        Incoming Friend Requests ({incomingFriends.length})
+                      </h2>
+                      <div className="space-y-3">
+                        {incomingFriends.map((fr) => (
+                          <div key={fr.id} className="cb-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <Avatar src={fr.avatar} name={fr.name} size={42} />
+                              <div className="min-w-0 flex-1">
+                                <div className="su-display text-[15px] font-bold truncate">{fr.name}</div>
+                                <div className="text-[12px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                                  {fr.college}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                className="cb-btn-primary justify-center"
+                                style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                onClick={() => void respondToFriend(fr, 'accepted')}
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                className="cb-btn-ghost justify-center"
+                                style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                onClick={() => void respondToFriend(fr, 'declined')}
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                     {filteredTeammates.map((t) => {
                       const invited = invitedIds.includes(t.id)
+                      const isFriend = friendIds.includes(t.id)
                       return (
                         <div key={t.id} className="cb-card p-5 flex flex-col">
                           <div className="flex items-start gap-3.5">
@@ -1305,24 +1461,35 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                             ))}
                           </div>
 
-                          <div className="mt-auto pt-4 mt-4 border-t flex items-center justify-between" style={{ borderColor: 'var(--cb-line)' }}>
-                            <span className="text-[11.5px] font-medium" style={{ color: '#15803d' }}>
+                          <div className="mt-auto pt-4 mt-4 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--cb-line)' }}>
+                            <span className="text-[11.5px] font-medium truncate" style={{ color: '#15803d' }}>
                               ● {t.availability}
                             </span>
-                            <button
-                              type="button"
-                              className={`cb-btn-ghost ${invited ? 'cb-btn-done' : ''}`}
-                              style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
-                              onClick={() => toggleInvite(t.id, t.name)}
-                            >
-                              {invited ? (
-                                <>
-                                  <CheckIcon size={13} /> Invited
-                                </>
-                              ) : (
-                                'Invite to Team'
-                              )}
-                            </button>
+                            {isFriend ? (
+                              <button
+                                type="button"
+                                className="cb-btn-primary shrink-0"
+                                style={{ height: 34, padding: '0 13px', fontSize: 12.5, background: '#16a34a' }}
+                                onClick={() => startFriendChat(t)}
+                              >
+                                <MessageIcon size={13} /> Message
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`cb-btn-ghost shrink-0 ${invited ? 'cb-btn-done' : ''}`}
+                                style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
+                                onClick={() => toggleInvite(t.id, t.name)}
+                              >
+                                {invited ? (
+                                  <>
+                                    <CheckIcon size={13} /> Request Sent
+                                  </>
+                                ) : (
+                                  'Add Friend'
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       )
@@ -1630,15 +1797,57 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                           <textarea className="cb-textarea" rows={3} value={editBio} onChange={(e) => setEditBio(e.target.value)} />
                         </div>
 
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
+                              GitHub URL
+                            </label>
+                            <div className="relative flex items-center">
+                              <span className="absolute left-3" style={{ color: 'var(--cb-ink-3)' }}>
+                                <GithubIcon size={16} />
+                              </span>
+                              <input className="cb-input" style={{ paddingLeft: 36 }} value={editGithub} onChange={(e) => setEditGithub(e.target.value)} placeholder="github.com/username" />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
+                              LinkedIn URL
+                            </label>
+                            <input className="cb-input" value={editLinkedin} onChange={(e) => setEditLinkedin(e.target.value)} placeholder="linkedin.com/in/yourname" />
+                          </div>
+
+                          <div>
+                            <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
+                              Portfolio / Website
+                            </label>
+                            <input className="cb-input" value={editPortfolio} onChange={(e) => setEditPortfolio(e.target.value)} placeholder="https://yourportfolio.com" />
+                          </div>
+
+                          <div>
+                            <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
+                              Year &amp; Branch
+                            </label>
+                            <input className="cb-input" value={editYearBranch} onChange={(e) => setEditYearBranch(e.target.value)} placeholder="e.g., 2nd Year · CSE" />
+                          </div>
+                        </div>
+
                         <div>
                           <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
-                            GitHub / Portfolio Link
+                            Availability
                           </label>
-                          <div className="relative flex items-center">
-                            <span className="absolute left-3" style={{ color: 'var(--cb-ink-3)' }}>
-                              <GithubIcon size={16} />
-                            </span>
-                            <input className="cb-input" style={{ paddingLeft: 36 }} value={editGithub} onChange={(e) => setEditGithub(e.target.value)} />
+                          <div className="flex flex-wrap gap-2">
+                            {['Open to team up', 'Weekends only', 'Busy right now'].map((status) => (
+                              <button
+                                key={status}
+                                type="button"
+                                className="cb-chip"
+                                data-on={editAvailability === status ? '' : undefined}
+                                onClick={() => setEditAvailability(status)}
+                              >
+                                {status}
+                              </button>
+                            ))}
                           </div>
                         </div>
 

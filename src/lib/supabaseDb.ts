@@ -21,8 +21,23 @@ export interface ProfileRow {
   skills: string[]
   bio: string
   github_url: string
+  linkedin_url?: string | null
+  portfolio_url?: string | null
+  year_branch?: string | null
   avatar_url?: string | null
   availability?: string | null
+}
+
+export interface FriendRequestItem {
+  id: string
+  fromUserId: string
+  toTeammateId: string
+  status: 'pending' | 'accepted' | 'declined'
+  name: string
+  college: string
+  handle: string
+  avatar: string | null
+  skills: string[]
 }
 
 export interface IncomingJoinRequest {
@@ -428,6 +443,94 @@ export async function dbRemoveTeamInvite(fromUserId: string, toTeammateId: strin
       `${SUPABASE_URL}/rest/v1/team_invites?from_user_id=eq.${encodeURIComponent(fromUserId)}&to_teammate_id=eq.${encodeURIComponent(toTeammateId)}`,
       { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
     )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** Fetches incoming friend requests and accepted friend IDs from team_invites. */
+export async function dbFetchFriendData(userId: string): Promise<{
+  incoming: FriendRequestItem[]
+  sentPendingIds: string[]
+  friendIds: string[]
+} | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/team_invites?or=(from_user_id.eq.${encodeURIComponent(userId)},to_teammate_id.eq.${encodeURIComponent(userId)})&order=created_at.desc`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as {
+      id: string
+      from_user_id: string
+      to_teammate_id: string
+      to_name: string
+      status: 'pending' | 'accepted' | 'declined'
+    }[]
+
+    const otherIds = Array.from(
+      new Set(rows.map((r) => (r.from_user_id === userId ? r.to_teammate_id : r.from_user_id))),
+    ).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+
+    const profileMap = new Map<string, ProfileRow>()
+    if (otherIds.length > 0) {
+      const pRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=in.(${otherIds.map((id) => encodeURIComponent(id)).join(',')})&select=*`,
+        { method: 'GET', headers: getHeaders() },
+      )
+      if (pRes.ok) {
+        const profiles = (await pRes.json()) as ProfileRow[]
+        for (const p of profiles) profileMap.set(p.id, p)
+      }
+    }
+
+    const incoming: FriendRequestItem[] = []
+    const sentPendingIds: string[] = []
+    const friendIds: string[] = []
+
+    for (const r of rows) {
+      if (r.status === 'accepted') {
+        const friendId = r.from_user_id === userId ? r.to_teammate_id : r.from_user_id
+        if (!friendIds.includes(friendId)) friendIds.push(friendId)
+      } else if (r.status === 'pending') {
+        if (r.from_user_id === userId) {
+          sentPendingIds.push(r.to_teammate_id)
+        } else if (r.to_teammate_id === userId) {
+          const p = profileMap.get(r.from_user_id)
+          incoming.push({
+            id: r.id,
+            fromUserId: r.from_user_id,
+            toTeammateId: r.to_teammate_id,
+            status: r.status,
+            name: p?.name || 'Student',
+            college: p?.college || 'College Student',
+            handle: p?.username || 'student',
+            avatar: p?.avatar_url ?? null,
+            skills: Array.isArray(p?.skills) ? p.skills : [],
+          })
+        }
+      }
+    }
+
+    return { incoming, sentPendingIds, friendIds }
+  } catch {
+    return null
+  }
+}
+
+export async function dbRespondToFriendRequest(
+  inviteId: string,
+  status: 'accepted' | 'declined',
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/team_invites?id=eq.${encodeURIComponent(inviteId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ status }),
+    })
     return res.ok
   } catch {
     return false

@@ -21,7 +21,7 @@ export interface SignupFlowWebProps {
   /** Called once an account is created (sign up) or opened (log in). */
   onAccount?: (account: AccountResult, via: 'signup' | 'login') => void
   /** Called when the user clicks Explore projects / Find teammates / Edit profile on the welcome card. */
-  onOpenDashboard?: (tab: 'discover' | 'teammates' | 'profile') => void
+  onOpenDashboard?: (tab: 'discover' | 'teammates' | 'messages' | 'profile') => void
 }
 
 const TITLES = {

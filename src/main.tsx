@@ -143,7 +143,7 @@ function App() {
   const [recoveryToken, setRecoveryToken] = useState<string | null>(() => readRecoveryToken())
   const [account, setAccount] = useState<AccountResult | null>(() => loadSession())
   const [inDashboard, setInDashboard] = useState<boolean>(() => !!loadSession())
-  const [initialTab, setInitialTab] = useState<DashboardTab>('discover')
+  const [initialTab, setInitialTab] = useState<DashboardTab>('messages')
 
   // Handle Google OAuth redirect (#access_token=...)
   useEffect(() => {
@@ -176,6 +176,7 @@ function App() {
       }
       saveSession(acc)
       setAccount(acc)
+      setInitialTab('messages')
       setInDashboard(true)
       window.history.replaceState(null, '', window.location.pathname)
     })
@@ -290,7 +291,7 @@ function App() {
               saveSession(acc)
             }}
             onOpenDashboard={() => {
-              setInitialTab('discover')
+              setInitialTab('messages')
               setInDashboard(true)
             }}
           />

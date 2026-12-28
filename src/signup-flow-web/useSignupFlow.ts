@@ -75,7 +75,7 @@ const wait = (s: number, fn: () => void) => gsap.delayedCall(s, fn)
  * changes. Sign up: details (name, email, username) → the email code (sent as soon as the details are
  * in) → photo (drag in or upload, crop in the editor, upload with progress) → account. Views only render this.
  */
-export function useSignupFlow({ ref, particles, onAccount, onOpenDashboard }: { ref?: Ref<SignupHandle>; particles: boolean; onAccount?: (a: AccountResult, via: 'signup' | 'login') => void; onOpenDashboard?: (tab: 'discover' | 'teammates' | 'profile') => void }) {
+export function useSignupFlow({ ref, particles, onAccount, onOpenDashboard }: { ref?: Ref<SignupHandle>; particles: boolean; onAccount?: (a: AccountResult, via: 'signup' | 'login') => void; onOpenDashboard?: (tab: 'discover' | 'teammates' | 'messages' | 'profile') => void }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const reduce = useReducedMotion() ?? false
 
