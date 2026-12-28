@@ -150,12 +150,17 @@ export async function dbGetCurrentUserId(): Promise<string | null> {
 }
 
 function rowToProject(row: ProjectRow, currentUserId: string | null, fallbackCover: string): ProjectItem {
+  const safeImage =
+    row.image &&
+    (row.image.startsWith('http://') || row.image.startsWith('https://') || row.image.startsWith('data:image/'))
+      ? row.image
+      : fallbackCover
   return {
     id: row.id,
     title: row.title,
     summary: row.summary,
     description: row.description,
-    image: row.image || fallbackCover,
+    image: safeImage,
     college: row.college,
     ownerName: row.owner_name,
     ownerHandle: row.owner_handle,

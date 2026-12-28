@@ -1376,28 +1376,34 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     ) : (
                       <div className="space-y-3">
                         {myProjects.map((p) => (
-                          <div key={p.id} className="cb-card p-4 flex items-center gap-4">
-                            <img src={p.image} alt={p.title} className="h-16 w-24 rounded-xl object-cover shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <h3 className="su-display text-[15.5px] font-bold truncate">{p.title}</h3>
-                                <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}>
-                                  Owner
-                                </span>
+                          <div key={p.id} className="cb-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <img
+                                src={p.image}
+                                alt={p.title}
+                                className="h-14 w-20 sm:h-16 sm:w-24 rounded-xl object-cover shrink-0 bg-slate-100"
+                                onError={(e) => { e.currentTarget.src = PROJECT_COVERS[0]! }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                  <h3 className="su-display text-[15px] sm:text-[15.5px] font-bold truncate">{p.title}</h3>
+                                  <span className="rounded-full px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold" style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}>
+                                    Owner
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[12px] sm:text-[12.5px] truncate" style={{ color: 'var(--cb-ink-2)' }}>
+                                  {p.membersCount}/{p.maxMembers} members · {p.lookingFor.join(', ')}
+                                </p>
                               </div>
-                              <p className="mt-0.5 text-[12.5px] truncate" style={{ color: 'var(--cb-ink-2)' }}>
-                                Looking for: {p.lookingFor.join(', ')}
-                              </p>
                             </div>
-                            <span className="text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--cb-ink-2)' }}>
-                              {p.membersCount}/{p.maxMembers} members
-                            </span>
-                            <button type="button" className="cb-btn-primary shrink-0" style={{ height: 34, padding: '0 13px', fontSize: 12.5 }} onClick={() => setWorkspaceProject(p)}>
-                              <LayersIcon size={14} /> Workspace
-                            </button>
-                            <button type="button" className="cb-btn-ghost shrink-0" style={{ height: 34 }} onClick={() => openProjectChat(p)}>
-                              <MessageIcon size={14} /> Open Chat
-                            </button>
+                            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                              <button type="button" className="cb-btn-primary w-full sm:w-auto justify-center" style={{ height: 34, padding: '0 12px', fontSize: 12.5 }} onClick={() => setWorkspaceProject(p)}>
+                                <LayersIcon size={14} /> Workspace
+                              </button>
+                              <button type="button" className="cb-btn-ghost w-full sm:w-auto justify-center" style={{ height: 34, padding: '0 12px', fontSize: 12.5 }} onClick={() => openProjectChat(p)}>
+                                <MessageIcon size={14} /> Chat
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1413,28 +1419,34 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     ) : (
                       <div className="space-y-3">
                         {joinedProjects.map((p) => (
-                          <div key={p.id} className="cb-card p-4 flex items-center gap-4">
-                            <img src={p.image} alt={p.title} className="h-16 w-24 rounded-xl object-cover shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <h3 className="su-display text-[15.5px] font-bold truncate">{p.title}</h3>
-                                <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'rgba(22,163,74,0.12)', color: '#15803d' }}>
-                                  Member
-                                </span>
+                          <div key={p.id} className="cb-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <img
+                                src={p.image}
+                                alt={p.title}
+                                className="h-14 w-20 sm:h-16 sm:w-24 rounded-xl object-cover shrink-0 bg-slate-100"
+                                onError={(e) => { e.currentTarget.src = PROJECT_COVERS[0]! }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                  <h3 className="su-display text-[15px] sm:text-[15.5px] font-bold truncate">{p.title}</h3>
+                                  <span className="rounded-full px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold" style={{ background: 'rgba(22,163,74,0.12)', color: '#15803d' }}>
+                                    Member
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[12px] sm:text-[12.5px] truncate" style={{ color: 'var(--cb-ink-2)' }}>
+                                  {p.membersCount}/{p.maxMembers} members · Lead: {p.ownerName}
+                                </p>
                               </div>
-                              <p className="mt-0.5 text-[12.5px] truncate" style={{ color: 'var(--cb-ink-2)' }}>
-                                {p.college} · Lead: {p.ownerName}
-                              </p>
                             </div>
-                            <span className="text-[12.5px] font-semibold shrink-0" style={{ color: 'var(--cb-ink-2)' }}>
-                              {p.membersCount}/{p.maxMembers} members
-                            </span>
-                            <button type="button" className="cb-btn-primary shrink-0" style={{ height: 34, padding: '0 13px', fontSize: 12.5 }} onClick={() => setWorkspaceProject(p)}>
-                              <LayersIcon size={14} /> Workspace
-                            </button>
-                            <button type="button" className="cb-btn-ghost shrink-0" style={{ height: 34 }} onClick={() => openProjectChat(p)}>
-                              <MessageIcon size={14} /> Open Chat
-                            </button>
+                            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                              <button type="button" className="cb-btn-primary w-full sm:w-auto justify-center" style={{ height: 34, padding: '0 12px', fontSize: 12.5 }} onClick={() => setWorkspaceProject(p)}>
+                                <LayersIcon size={14} /> Workspace
+                              </button>
+                              <button type="button" className="cb-btn-ghost w-full sm:w-auto justify-center" style={{ height: 34, padding: '0 12px', fontSize: 12.5 }} onClick={() => openProjectChat(p)}>
+                                <MessageIcon size={14} /> Chat
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1450,20 +1462,29 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     ) : (
                       <div className="space-y-3">
                         {requestedProjects.map((p) => (
-                          <div key={p.id} className="cb-card p-4 flex items-center gap-4">
-                            <img src={p.image} alt={p.title} className="h-16 w-24 rounded-xl object-cover shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <h3 className="su-display text-[15.5px] font-bold truncate">{p.title}</h3>
-                              <p className="mt-0.5 text-[12.5px]" style={{ color: 'var(--cb-ink-2)' }}>
-                                {p.college} · Lead: {p.ownerName}
-                              </p>
+                          <div key={p.id} className="cb-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <img
+                                src={p.image}
+                                alt={p.title}
+                                className="h-14 w-20 sm:h-16 sm:w-24 rounded-xl object-cover shrink-0 bg-slate-100"
+                                onError={(e) => { e.currentTarget.src = PROJECT_COVERS[0]! }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <h3 className="su-display text-[15px] sm:text-[15.5px] font-bold truncate">{p.title}</h3>
+                                <p className="mt-0.5 text-[12px] sm:text-[12.5px] truncate" style={{ color: 'var(--cb-ink-2)' }}>
+                                  {p.college} · Lead: {p.ownerName}
+                                </p>
+                              </div>
                             </div>
-                            <button type="button" className="cb-btn-ghost shrink-0" style={{ height: 34 }} onClick={() => openProjectChat(p)}>
-                              <MessageIcon size={14} /> Chat
-                            </button>
-                            <button type="button" className="cb-btn-ghost cb-btn-done" style={{ height: 34 }} onClick={() => toggleRequestJoin(p)}>
-                              <CheckIcon size={13} /> Requested
-                            </button>
+                            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                              <button type="button" className="cb-btn-ghost w-full sm:w-auto justify-center" style={{ height: 34, fontSize: 12.5 }} onClick={() => openProjectChat(p)}>
+                                <MessageIcon size={14} /> Chat
+                              </button>
+                              <button type="button" className="cb-btn-ghost cb-btn-done w-full sm:w-auto justify-center" style={{ height: 34, fontSize: 12.5 }} onClick={() => toggleRequestJoin(p)}>
+                                <CheckIcon size={13} /> Requested
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>

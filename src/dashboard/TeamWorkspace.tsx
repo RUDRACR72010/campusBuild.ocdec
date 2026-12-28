@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import type { ProjectItem, ProjectTaskItem } from './data'
+import { PROJECT_COVERS } from './data'
 import {
   dbCreateProjectTask,
   dbDeleteProjectTask,
@@ -197,8 +198,8 @@ export function TeamWorkspace({
       onClick={onClose}
     >
       <motion.div
-        className="cb-modal p-6"
-        style={{ maxWidth: 940, width: '96vw', maxHeight: '90vh', overflowY: 'auto' }}
+        className="cb-modal p-4 sm:p-6"
+        style={{ maxWidth: 940, width: 'calc(100vw - 16px)', maxHeight: '92dvh', overflowY: 'auto' }}
         initial={{ scale: 0.95, y: 16, opacity: 0 }}
         animate={{ scale: 1, y: 0, opacity: 1 }}
         exit={{ scale: 0.96, y: 10, opacity: 0 }}
@@ -208,7 +209,12 @@ export function TeamWorkspace({
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <img src={project.image} alt={project.title} className="h-14 w-20 rounded-xl object-cover shrink-0" />
+            <img
+              src={project.image}
+              alt={project.title}
+              className="h-12 w-16 sm:h-14 sm:w-20 rounded-xl object-cover shrink-0 bg-slate-100"
+              onError={(e) => { e.currentTarget.src = PROJECT_COVERS[0]! }}
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="su-display text-[20px] font-bold truncate">{project.title}</h2>

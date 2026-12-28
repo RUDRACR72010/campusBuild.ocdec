@@ -16,6 +16,7 @@ import {
 } from './lib/supabaseAuth'
 import { Logo } from './signup-flow-web/parts'
 import { Dashboard } from './dashboard/Dashboard'
+import { MobileAuth } from './components/MobileAuth'
 import type { DashboardTab } from './dashboard/data'
 
 const SESSION_KEY = 'cb_session_v1'
@@ -138,6 +139,7 @@ function ResetPasswordScreen({ token, onDone }: { token: string; onDone: () => v
 
 function App() {
   const [scale, setScale] = useState(1)
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false))
   const [recoveryToken, setRecoveryToken] = useState<string | null>(() => readRecoveryToken())
   const [account, setAccount] = useState<AccountResult | null>(() => loadSession())
   const [inDashboard, setInDashboard] = useState<boolean>(() => !!loadSession())
@@ -227,6 +229,7 @@ function App() {
 
   useEffect(() => {
     const update = () => {
+      setIsMobile(window.innerWidth < 768)
       const padX = 24
       const padY = 20
       const sx = (window.innerWidth - padX) / PAGE_W
@@ -270,6 +273,26 @@ function App() {
             initialTab={initialTab}
             onUpdateUser={handleUpdateUser}
             onLogout={handleLogout}
+          />
+        </motion.div>
+      ) : isMobile ? (
+        <motion.div
+          key="mobile-auth"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          style={{ width: '100vw', height: '100dvh', overflowY: 'auto' }}
+        >
+          <MobileAuth
+            onAccount={(acc) => {
+              setAccount(acc)
+              saveSession(acc)
+            }}
+            onOpenDashboard={() => {
+              setInitialTab('discover')
+              setInDashboard(true)
+            }}
           />
         </motion.div>
       ) : (
