@@ -231,6 +231,12 @@
   color: #15803d;
 }
 
+@media (min-width: 768px) {
+  .cb-search-mobile {
+    display: none !important;
+  }
+}
+
 /* Filter Pills */
 .cb-chip {
   display: inline-flex;

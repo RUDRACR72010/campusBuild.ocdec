@@ -33,6 +33,7 @@ import {
   type MessageRow,
 } from '../lib/supabaseDb'
 import { getSupabaseClient } from '../lib/supabaseClient'
+import { isSupabaseConfigured } from '../lib/supabaseAuth'
 import { uploadCampusImage } from '../lib/supabaseStorage'
 import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type ProjectItem, type TeammateItem } from './data'
 import { GroupChat } from './GroupChat'
@@ -107,8 +108,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [tab, setTab] = useState<DashboardTab>(initialTab)
   const [search, setSearch] = useState('')
   const [skillFilter, setSkillFilter] = useState<string>('All')
-  const [projects, setProjects] = useState<ProjectItem[]>(INITIAL_PROJECTS)
+  const [projects, setProjects] = useState<ProjectItem[]>(() => (isSupabaseConfigured() ? [] : INITIAL_PROJECTS))
   const [contacts, setContacts] = useState<TeammateItem[]>(() => {
+    if (isSupabaseConfigured()) return []
     try {
       const saved = localStorage.getItem('cb_contacts_v1')
       return saved ? (JSON.parse(saved) as TeammateItem[]) : TEAMMATES
@@ -117,6 +119,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
   })
   const [groups, setGroups] = useState<ChatGroup[]>(() => {
+    if (isSupabaseConfigured()) return []
     try {
       const saved = localStorage.getItem('cb_groups_v1')
       return saved ? (JSON.parse(saved) as ChatGroup[]) : INITIAL_GROUPS
@@ -124,7 +127,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       return INITIAL_GROUPS
     }
   })
-  const [activeGroupId, setActiveGroupId] = useState<string>(() => INITIAL_GROUPS[0]!.id)
+  const [activeGroupId, setActiveGroupId] = useState<string>(() => (isSupabaseConfigured() ? '' : INITIAL_GROUPS[0]!.id))
+  const [hydrating, setHydrating] = useState<boolean>(() => isSupabaseConfigured())
 
   useEffect(() => {
     try {
@@ -222,7 +226,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         setContacts(remoteProfiles)
       }
 
-      if (!uid) return
+      if (!uid) {
+        setHydrating(false)
+        return
+      }
       const myIds = (remoteProjects ?? []).filter((p) => p.isMine).map((p) => p.id)
       const [myReqs, invIds, profile, convs, incoming, friendData] = await Promise.all([
         dbFetchMyRequests(uid),
@@ -271,6 +278,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           avatar_url: user.photo,
         })
       }
+      if (!cancelled) setHydrating(false)
     })()
     return () => {
       cancelled = true
@@ -1171,7 +1179,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                 {headers[tab][1]}
               </p>
               {(tab === 'discover' || tab === 'teammates') && (
-                <label className="cb-search mt-3 md:hidden" style={{ width: '100%' }}>
+                <label className="cb-search cb-search-mobile mt-3" style={{ width: '100%' }}>
                   <SearchIcon size={15} />
                   <input
                     value={search}
@@ -1351,9 +1359,16 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       )
                     })}
                   </div>
-                  {filteredProjects.length === 0 && (
+                  {!hydrating && filteredProjects.length === 0 && (
                     <div className="py-16 text-center text-[14px]" style={{ color: 'var(--cb-ink-3)' }}>
                       No projects match that filter. Try clearing your search or post your own idea!
+                    </div>
+                  )}
+                  {hydrating && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                      {[1, 2, 3].map((i) => (
+                        <div key={i} className="cb-card h-[320px] animate-pulse bg-white/80" />
+                      ))}
                     </div>
                   )}
                 </motion.div>
