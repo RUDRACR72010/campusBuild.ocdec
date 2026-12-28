@@ -17,6 +17,7 @@ import {
 import { Logo } from './signup-flow-web/parts'
 import { Dashboard } from './dashboard/Dashboard'
 import { MobileAuth } from './components/MobileAuth'
+import { LandingPage } from './components/LandingPage'
 import type { DashboardTab } from './dashboard/data'
 
 const SESSION_KEY = 'cb_session_v1'
@@ -143,6 +144,7 @@ function App() {
   const [recoveryToken, setRecoveryToken] = useState<string | null>(() => readRecoveryToken())
   const [account, setAccount] = useState<AccountResult | null>(() => loadSession())
   const [inDashboard, setInDashboard] = useState<boolean>(() => !!loadSession())
+  const [showAuth, setShowAuth] = useState<boolean>(false)
   const [initialTab, setInitialTab] = useState<DashboardTab>('discover')
 
   // Handle Google OAuth redirect (#access_token=...)
@@ -274,6 +276,20 @@ function App() {
             initialTab={initialTab}
             onUpdateUser={handleUpdateUser}
             onLogout={handleLogout}
+          />
+        </motion.div>
+      ) : !showAuth ? (
+        <motion.div
+          key="landing"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          style={{ width: '100vw', height: '100dvh', overflowY: 'auto' }}
+        >
+          <LandingPage
+            onGetStarted={() => setShowAuth(true)}
+            onSignIn={() => setShowAuth(true)}
           />
         </motion.div>
       ) : isMobile ? (
