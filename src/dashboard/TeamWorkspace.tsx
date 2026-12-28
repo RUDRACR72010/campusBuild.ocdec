@@ -35,7 +35,11 @@ const localTasksKey = (projectId: string) => `cb_tasks_${projectId}`
 const ensureUrl = (url: string) => {
   const t = url.trim()
   if (!t) return ''
-  return /^https?:\/\//i.test(t) ? t : `https://${t}`
+  // Block dangerous schemes (e.g. javascript:, data:, vbscript:)
+  if (/^(javascript|data|vbscript):/i.test(t)) return '#'
+  if (/^https?:\/\//i.test(t)) return t
+  if (t.includes('://')) return '#'
+  return `https://${t}`
 }
 
 export function TeamWorkspace({
