@@ -719,8 +719,8 @@ export async function dbFetchProjectTasks(projectId: string): Promise<ProjectTas
 export async function dbCreateProjectTask(
   task: ProjectTaskItem,
   createdBy: string,
-): Promise<boolean> {
-  if (!isSupabaseConfigured() || !loadToken()) return false
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !loadToken()) return { ok: false, error: 'Not signed in to Supabase' }
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/project_tasks`, {
       method: 'POST',
@@ -734,9 +734,13 @@ export async function dbCreateProjectTask(
         created_by: createdBy,
       }),
     })
-    return res.ok
-  } catch {
-    return false
+    if (!res.ok) {
+      const msg = await res.text().catch(() => `HTTP ${res.status}`)
+      return { ok: false, error: msg || `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
   }
 }
 

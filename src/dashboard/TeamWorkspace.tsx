@@ -56,6 +56,7 @@ export function TeamWorkspace({
   })
   const [isLiveTasks, setIsLiveTasks] = useState(false)
   const [taskTitle, setTaskTitle] = useState('')
+  const [taskError, setTaskError] = useState('')
   const [assignee, setAssignee] = useState(userName)
   const [githubUrl, setGithubUrl] = useState(project.githubUrl || '')
   const [figmaUrl, setFigmaUrl] = useState(project.figmaUrl || '')
@@ -116,7 +117,11 @@ export function TeamWorkspace({
 
   const addTask = () => {
     const title = taskTitle.trim()
-    if (title.length < 2) return
+    if (!title) {
+      setTaskError('Please type a task title first.')
+      return
+    }
+    setTaskError('')
     const next: ProjectTaskItem = {
       id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       projectId: project.id,
@@ -128,9 +133,16 @@ export function TeamWorkspace({
     setTasks((prev) => [...prev, next])
     setTaskTitle('')
     if (isLiveTasks && userId) {
-      void dbCreateProjectTask(next, userId).then((ok) => {
-        if (!ok) onNotify('Task saved locally only (run updated schema.sql for team sync).')
+      void dbCreateProjectTask(next, userId).then(({ ok, error }) => {
+        if (ok) {
+          onNotify('Task added & synced live!')
+        } else {
+          setTaskError(error || 'Could not sync task to Supabase.')
+          onNotify(`Task sync issue: ${error || 'saved locally only'}`)
+        }
       })
+    } else {
+      onNotify('Task added locally')
     }
   }
 
@@ -373,29 +385,47 @@ export function TeamWorkspace({
         </div>
 
         {/* Add Task Form */}
-        <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
-          <input
-            className="cb-input flex-1"
-            placeholder="Add a shared task (e.g., Build Login API, Design Home Screen)…"
-            value={taskTitle}
-            onChange={(e) => setTaskTitle(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && addTask()}
-          />
-          <input
-            className="cb-input sm:w-[170px]"
-            placeholder="Assignee"
-            value={assignee}
-            onChange={(e) => setAssignee(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && addTask()}
-          />
-          <button
-            type="button"
-            className="cb-btn-primary shrink-0"
-            style={{ height: 42 }}
-            onClick={addTask}
-          >
-            <PlusIcon size={15} /> Add Task
-          </button>
+        <div className="mt-5">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px_auto] gap-2.5 items-end">
+            <div className="min-w-0">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.05em] mb-1" style={{ color: 'var(--cb-ink-3)' }}>
+                Task Title
+              </label>
+              <input
+                className="cb-input w-full"
+                placeholder="e.g., Build Login API, Design Home Screen…"
+                value={taskTitle}
+                onChange={(e) => {
+                  setTaskTitle(e.target.value)
+                  if (taskError) setTaskError('')
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && addTask()}
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.05em] mb-1" style={{ color: 'var(--cb-ink-3)' }}>
+                Assignee
+              </label>
+              <input
+                className="cb-input w-full"
+                placeholder="Member name"
+                value={assignee}
+                onChange={(e) => setAssignee(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addTask()}
+              />
+            </div>
+            <button
+              type="button"
+              className="cb-btn-primary shrink-0"
+              style={{ height: 42 }}
+              onClick={addTask}
+            >
+              <PlusIcon size={15} /> Add Task
+            </button>
+          </div>
+          {taskError && (
+            <p className="mt-2 text-[12px] font-medium text-red-600">{taskError}</p>
+          )}
         </div>
 
         {/* Kanban Task Board */}
