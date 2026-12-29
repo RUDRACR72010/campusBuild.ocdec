@@ -203,7 +203,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       return []
     }
   })
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ msg: string; action?: { target: DashboardTab; groupId?: string; projectId?: string } } | null>(null)
+  const [chatFocusTick, setChatFocusTick] = useState(0)
 
   // Post idea form
   const [ideaTitle, setIdeaTitle] = useState('')
@@ -365,13 +366,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     for (const f of incomingFriends) {
       if (!seenFriendReqIdsRef.current.has(f.id)) {
         seenFriendReqIdsRef.current.add(f.id)
-        notify(`👋 ${f.name} sent you a friend request!`)
+        notify(`👋 ${f.name} sent you a friend request!`, { target: 'teammates' })
       }
     }
     for (const r of incomingRequests) {
       if (r.status === 'pending' && !seenJoinReqIdsRef.current.has(r.id)) {
         seenJoinReqIdsRef.current.add(r.id)
-        notify(`🚀 ${r.applicantName} requested to join your project!`)
+        notify(`🚀 ${r.applicantName} requested to join your project!`, { target: 'teams' })
       }
     }
   }, [hydrating, incomingFriends, incomingRequests])
@@ -435,7 +436,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           const existsInGroups = groupsRef.current.some((g) => g.id === row.conversation_id)
           if (!existsInGroups) {
             refreshConvs()
-            if (!msg.isMe && !msg.system) notify(`💬 New message from ${msg.senderName}`)
+            if (!msg.isMe && !msg.system) {
+              notify(`💬 New message from ${msg.senderName}`, { target: 'messages', groupId: row.conversation_id })
+            }
             return
           }
           setGroups((prev) =>
@@ -450,7 +453,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             }),
           )
           if (!msg.isMe && !msg.system && (tab !== 'messages' || activeGroupId !== row.conversation_id)) {
-            notify(`💬 New message from ${msg.senderName}`)
+            notify(`💬 New message from ${msg.senderName}`, { target: 'messages', groupId: row.conversation_id })
           }
         },
       )
@@ -590,12 +593,60 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
   }
 
-  const notify = (msg: string) => {
-    setToast(msg)
+  const notify = (msg: string, action?: { target: DashboardTab; groupId?: string; projectId?: string }) => {
+    setToast({ msg, action })
     if (msg.startsWith('💬') || msg.startsWith('👋') || msg.startsWith('🚀')) {
       playChime()
     }
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000)
+    window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), action ? 4500 : 3000)
+  }
+
+  const openNotification = (action: { target: DashboardTab; groupId?: string; projectId?: string }) => {
+    setShowNotifMenu(false)
+    setShowProfileMenu(false)
+    setToast(null)
+    if (action.target === 'messages') {
+      if (action.groupId) {
+        selectGroup(action.groupId)
+        setChatFocusTick((t) => t + 1)
+      }
+      setTab('messages')
+      if (isLiveDb && supabaseUserId) {
+        void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
+          if (convs !== null) setGroups(convs)
+        })
+      }
+      return
+    }
+    if (action.target === 'teammates') {
+      setTab('teammates')
+      if (isLiveDb && supabaseUserId) {
+        void dbFetchFriendData(supabaseUserId).then((friendData) => {
+          if (!friendData) return
+          setIncomingFriends(friendData.incoming)
+          setInvitedIds(friendData.sentPendingIds)
+          setFriendIds(friendData.friendIds)
+        })
+      }
+      return
+    }
+    if (action.target === 'teams') {
+      setTab('teams')
+      if (action.projectId) {
+        const proj = projects.find((p) => p.id === action.projectId)
+        if (proj) setWorkspaceProject(proj)
+      }
+      if (isLiveDb && supabaseUserId) {
+        const myIds = myProjectIdsRef.current
+        if (myIds.length > 0) {
+          void dbFetchIncomingRequests(myIds).then((list) => {
+            if (list) setIncomingRequests(list)
+          })
+        }
+      }
+      return
+    }
+    setTab(action.target)
   }
 
   // Global rule: close any dropdown/popup on outside click, and close modals/popups on Escape
@@ -667,7 +718,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const totalUnread = useMemo(() => groups.reduce((acc, g) => acc + g.unread, 0), [groups])
 
   const notifications = useMemo(() => {
-    const items: { id: string; title: string; subtitle: string; target: DashboardTab }[] = []
+    const items: { id: string; title: string; subtitle: string; target: DashboardTab; groupId?: string; projectId?: string }[] = []
     for (const r of incomingRequests.filter((x) => x.status === 'pending')) {
       const proj = projects.find((p) => p.id === r.projectId)
       items.push({
@@ -685,6 +736,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           title: `You were accepted into ${proj.title}`,
           subtitle: 'Open Team Workspace or Group Chat',
           target: 'teams',
+          projectId: pid,
         })
       }
     }
@@ -702,10 +754,11 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         title: `${g.unread} new message${g.unread > 1 ? 's' : ''} in ${g.name}`,
         subtitle: g.subtitle || 'Group Chat',
         target: 'messages',
+        groupId: g.id,
       })
     }
     return items
-  }, [incomingRequests, acceptedProjectIds, projects, groups])
+  }, [incomingRequests, acceptedProjectIds, incomingFriends, projects, groups])
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !seenNotifIds.includes(n.id)).length,
@@ -1342,10 +1395,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                             type="button"
                             className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 transition cursor-pointer flex items-start gap-2.5"
                             style={{ background: isUnread ? 'rgba(37,99,235,0.06)' : 'transparent' }}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation()
                               markNotifSeen(n.id)
-                              setTab(n.target)
-                              setShowNotifMenu(false)
+                              openNotification({ target: n.target, groupId: n.groupId, projectId: n.projectId })
                             }}
                           >
                             <span
@@ -1447,6 +1500,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             contacts={contacts}
             groups={groups}
             activeGroupId={activeGroupId}
+            focusChatTick={chatFocusTick}
             onSelectGroup={selectGroup}
             onSendMessage={sendMessageToGroup}
             onUpdateGroup={updateGroup}
@@ -2592,15 +2646,31 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       <AnimatePresence>
         {toast && (
           <motion.div
-            className="cb-toast"
+            className={`cb-toast ${toast.action ? 'cb-toast--clickable' : ''}`}
             initial={{ y: 24, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 16, opacity: 0 }}
+            role={toast.action ? 'button' : 'status'}
+            tabIndex={toast.action ? 0 : undefined}
+            onClick={() => {
+              if (toast.action) openNotification(toast.action)
+            }}
+            onKeyDown={(e) => {
+              if (toast.action && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault()
+                openNotification(toast.action)
+              }
+            }}
           >
-            <span className="grid size-5 place-items-center rounded-full bg-emerald-500 text-white">
+            <span className="grid size-5 place-items-center rounded-full bg-emerald-500 text-white shrink-0">
               <CheckIcon size={12} />
             </span>
-            {toast}
+            <span>{toast.msg}</span>
+            {toast.action && (
+              <span className="ml-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-blue-200 shrink-0">
+                Open →
+              </span>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

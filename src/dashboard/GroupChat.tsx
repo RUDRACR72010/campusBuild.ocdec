@@ -38,6 +38,7 @@ interface GroupChatProps {
   contacts: TeammateItem[]
   groups: ChatGroup[]
   activeGroupId: string
+  focusChatTick?: number
   onSelectGroup: (id: string) => void
   onSendMessage: (groupId: string, msg: ChatMessage) => void
   onUpdateGroup: (groupId: string, updater: (g: ChatGroup) => ChatGroup) => void
@@ -53,6 +54,7 @@ export function GroupChat({
   contacts,
   groups,
   activeGroupId,
+  focusChatTick = 0,
   onSelectGroup,
   onSendMessage,
   onUpdateGroup,
@@ -64,6 +66,9 @@ export function GroupChat({
   const [filter, setFilter] = useState('')
   const [chatTab, setChatTab] = useState<ChatFilter>('all')
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
+  useEffect(() => {
+    if (focusChatTick > 0) setMobileView('chat')
+  }, [focusChatTick])
   const [draft, setDraft] = useState('')
   const [showEmoji, setShowEmoji] = useState(false)
   const [showInfo, setShowInfo] = useState(false)

@@ -379,6 +379,17 @@
   box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.45);
 }
 
+.cb-toast--clickable {
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.cb-toast--clickable:hover {
+  background: #1e293b;
+  transform: translateY(-2px);
+}
+
 /* Telegram-style Personal & Group Chat */
 .cb-chat-shell {
   display: flex;
