@@ -188,8 +188,13 @@ export function GroupChat({
       setIsRecording(true)
       setRecordSecs(0)
       timerRef.current = window.setInterval(() => setRecordSecs((s) => s + 1), 1000)
-    } catch {
-      onNotify('Microphone permission denied.')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ''
+      onNotify(
+        msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('notallowed')
+          ? 'Microphone blocked. Allow mic permission in browser settings & retry.'
+          : `Could not start microphone: ${msg || 'permission denied'}`,
+      )
     }
   }
 
