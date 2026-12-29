@@ -401,7 +401,25 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
 
     const refreshConvs = () => {
       void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
-        if (convs !== null) setGroups(convs)
+        if (convs === null) return
+        setGroups((prev) => {
+          // Merge cleanly so polling never flickers, drops just-sent messages, or reverts an edited DP
+          const prevById = new Map(prev.map((g) => [g.id, g]))
+          return convs.map((next) => {
+            const old = prevById.get(next.id)
+            if (!old) return next
+            const remoteIds = new Set(next.messages.map((m) => m.id))
+            const pendingLocal = old.messages.filter(
+              (m) => (m.id.startsWith('me-') || m.id.startsWith('fwd-')) && !remoteIds.has(m.id),
+            )
+            const mergedMsgs = pendingLocal.length > 0 ? [...next.messages, ...pendingLocal] : next.messages
+            return {
+              ...next,
+              unread: old.unread,
+              messages: mergedMsgs,
+            }
+          })
+        })
       })
     }
 

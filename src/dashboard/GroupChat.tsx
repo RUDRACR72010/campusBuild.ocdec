@@ -386,8 +386,8 @@ export function GroupChat({
     }
     if (targetGroupId) {
       onUpdateGroup(targetGroupId, (g) => ({ ...g, avatar: url }))
-      void dbUpdateConversationAvatar(targetGroupId, url)
-      onNotify('Group photo updated!')
+      const ok = await dbUpdateConversationAvatar(targetGroupId, url)
+      onNotify(ok ? 'Group photo saved!' : 'Run supabase/group-avatar-fix.sql so group DP persists permanently.')
     } else {
       setNewGroupAvatar(url)
     }
