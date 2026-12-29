@@ -72,7 +72,7 @@ export function GroupChat({
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null)
   const [typingGroupId] = useState<string | null>(null)
   const [uploadingMedia, setUploadingMedia] = useState(false)
-  const [lightboxMedia, setLightboxMedia] = useState<{ kind: 'image' | 'video'; url: string } | null>(null)
+  const [lightboxMedia, setLightboxMedia] = useState<{ kind: 'image' | 'video'; url: string; title?: string } | null>(null)
 
   // Modals
   const [showNewGroup, setShowNewGroup] = useState(false)
@@ -653,7 +653,16 @@ export function GroupChat({
                 }}
               >
                 {g.avatar ? (
-                  <img src={g.avatar} alt={g.name} className="size-11 rounded-full object-cover shrink-0" />
+                  <img
+                    src={g.avatar}
+                    alt={g.name}
+                    title={`View ${g.name}'s photo`}
+                    className="size-11 rounded-full object-cover shrink-0 cursor-zoom-in hover:brightness-95 transition"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setLightboxMedia({ kind: 'image', url: g.avatar, title: g.name })
+                    }}
+                  />
                 ) : (
                   <span className="grid size-11 rounded-full place-items-center bg-blue-600 text-sm font-bold text-white shrink-0">
                     {g.name[0]?.toUpperCase()}
@@ -730,7 +739,16 @@ export function GroupChat({
               </button>
               <div className="flex items-center gap-2.5 min-w-0 cursor-pointer" onClick={() => setShowInfo(true)}>
               {activeGroup.avatar ? (
-                <img src={activeGroup.avatar} alt={activeGroup.name} className="size-10 rounded-full object-cover shrink-0" />
+                <img
+                  src={activeGroup.avatar}
+                  alt={activeGroup.name}
+                  title={`View ${activeGroup.name}'s photo`}
+                  className="size-10 rounded-full object-cover shrink-0 cursor-zoom-in hover:brightness-95 transition"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setLightboxMedia({ kind: 'image', url: activeGroup.avatar, title: activeGroup.name })
+                  }}
+                />
               ) : (
                 <span className="grid size-10 rounded-full place-items-center bg-blue-600 text-sm font-bold text-white shrink-0">
                   {activeGroup.name[0]?.toUpperCase()}
@@ -1215,7 +1233,13 @@ export function GroupChat({
             <div className="p-4 text-center border-b" style={{ borderColor: 'var(--cb-line)' }}>
               <div className="relative mx-auto w-fit">
                 {activeGroup.avatar ? (
-                  <img src={activeGroup.avatar} alt={activeGroup.name} className="mx-auto size-16 rounded-2xl object-cover shadow-sm" />
+                  <img
+                    src={activeGroup.avatar}
+                    alt={activeGroup.name}
+                    title={`View ${activeGroup.name}'s photo`}
+                    className="mx-auto size-16 rounded-2xl object-cover shadow-sm cursor-zoom-in hover:brightness-95 transition"
+                    onClick={() => setLightboxMedia({ kind: 'image', url: activeGroup.avatar, title: activeGroup.name })}
+                  />
                 ) : (
                   <span className="mx-auto grid size-16 rounded-2xl place-items-center bg-blue-600 text-xl font-bold text-white">
                     {activeGroup.name[0]?.toUpperCase()}
@@ -1299,7 +1323,13 @@ export function GroupChat({
                 <div key={m.name} className="flex items-center gap-2.5 group">
                   <div className="relative shrink-0">
                     {m.avatar ? (
-                      <img src={m.avatar} alt={m.name} className="size-9 rounded-full object-cover" />
+                      <img
+                        src={m.avatar}
+                        alt={m.name}
+                        title={`View ${m.name}'s photo`}
+                        className="size-9 rounded-full object-cover cursor-zoom-in hover:brightness-95 transition"
+                        onClick={() => setLightboxMedia({ kind: 'image', url: m.avatar!, title: m.name })}
+                      />
                     ) : (
                       <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white">
                         {m.name[0]?.toUpperCase()}
@@ -1732,6 +1762,11 @@ export function GroupChat({
             className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
             onClick={() => setLightboxMedia(null)}
           >
+            {lightboxMedia.title && (
+              <div className="absolute left-5 top-5 text-[16px] font-bold text-white drop-shadow">
+                {lightboxMedia.title}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setLightboxMedia(null)}
