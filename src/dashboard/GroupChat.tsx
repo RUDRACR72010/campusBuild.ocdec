@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { AccountResult } from '../signup-flow-web/useSignupFlow'
+import { encodeChatMedia, parseChatMedia, uploadChatMedia } from '../lib/supabaseStorage'
 import { PROJECT_COVERS, type ChatGroup, type ChatMember, type ChatMessage, type TeammateItem } from './data'
 import {
   DoubleCheckIcon,
@@ -32,6 +33,7 @@ type ChatFilter = 'all' | 'unread' | 'groups' | 'direct'
 
 interface GroupChatProps {
   user: AccountResult
+  userId?: string | null
   contacts: TeammateItem[]
   groups: ChatGroup[]
   activeGroupId: string
@@ -46,6 +48,7 @@ interface GroupChatProps {
 
 export function GroupChat({
   user,
+  userId = null,
   contacts,
   groups,
   activeGroupId,
@@ -67,6 +70,8 @@ export function GroupChat({
   const [msgQuery, setMsgQuery] = useState('')
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null)
   const [typingGroupId] = useState<string | null>(null)
+  const [uploadingMedia, setUploadingMedia] = useState(false)
+  const [lightboxMedia, setLightboxMedia] = useState<{ kind: 'image' | 'video'; url: string } | null>(null)
 
   // Modals
   const [showNewGroup, setShowNewGroup] = useState(false)
@@ -135,6 +140,20 @@ export function GroupChat({
     if (!customText) setDraft('')
     setShowEmoji(false)
     setReplyingTo(null)
+  }
+
+  const handleMediaPick = async (file: File | undefined) => {
+    if (!file || !activeGroup) return
+    setUploadingMedia(true)
+    const { url, kind, error } = await uploadChatMedia(file, userId)
+    setUploadingMedia(false)
+    if (error || !url) {
+      onNotify(error || 'Could not upload media.')
+      return
+    }
+    const caption = draft.trim()
+    send(encodeChatMedia(kind, url, caption))
+    setDraft('')
   }
 
   const toggleReaction = (msgId: string, emoji: string) => {
@@ -592,14 +611,51 @@ export function GroupChat({
                       {m.replyTo && !m.deleted && (
                         <div className="cb-reply-quote">
                           <div className="font-semibold opacity-90">{m.replyTo.senderName}</div>
-                          <div className="truncate opacity-75">{m.replyTo.text}</div>
+                          <div className="truncate opacity-75">
+                            {parseChatMedia(m.replyTo.text)?.kind === 'video'
+                              ? '🎥 Video'
+                              : parseChatMedia(m.replyTo.text)?.kind === 'image'
+                                ? '📷 Photo'
+                                : m.replyTo.text}
+                          </div>
                         </div>
                       )}
-                      <div
-                        className={`text-[13.5px] leading-snug whitespace-pre-wrap ${m.deleted ? 'italic opacity-65' : ''}`}
-                      >
-                        {m.text}
-                      </div>
+                      {(() => {
+                        const media = !m.deleted ? parseChatMedia(m.text) : null
+                        if (!media) {
+                          return (
+                            <div
+                              className={`text-[13.5px] leading-snug whitespace-pre-wrap ${m.deleted ? 'italic opacity-65' : ''}`}
+                            >
+                              {m.text}
+                            </div>
+                          )
+                        }
+                        return (
+                          <div className="space-y-1.5">
+                            {media.kind === 'image' ? (
+                              <img
+                                src={media.url}
+                                alt={media.caption || 'Shared photo'}
+                                className="max-h-[260px] max-w-[240px] sm:max-w-[280px] rounded-xl object-cover cursor-pointer hover:opacity-95 transition"
+                                onClick={() => setLightboxMedia({ kind: 'image', url: media.url })}
+                              />
+                            ) : (
+                              <video
+                                src={media.url}
+                                controls
+                                playsInline
+                                className="max-h-[260px] max-w-[240px] sm:max-w-[280px] rounded-xl bg-black"
+                              />
+                            )}
+                            {media.caption && (
+                              <div className="text-[13.5px] leading-snug whitespace-pre-wrap">
+                                {media.caption}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                       <div
                         className={`mt-1 flex items-center justify-end gap-1 text-[10.5px] ${m.isMe ? 'text-blue-100' : 'text-slate-400'}`}
                       >
@@ -694,14 +750,28 @@ export function GroupChat({
             >
               <SmileIcon size={20} />
             </button>
-            <button
-              type="button"
+            <label
               className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
-              onClick={() => send('📎 Shared project repo: https://github.com/campusbuild/project')}
-              title="Share project link"
+              title="Send photo or video"
             >
               <LinkIcon size={18} />
-            </button>
+              <input
+                type="file"
+                accept="image/*,video/*"
+                className="hidden"
+                disabled={uploadingMedia}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  void handleMediaPick(file)
+                }}
+              />
+            </label>
+            {uploadingMedia && (
+              <span className="text-[11px] font-semibold text-[#2563EB] shrink-0">
+                Uploading…
+              </span>
+            )}
 
             <input
               ref={inputRef}
@@ -1046,6 +1116,45 @@ export function GroupChat({
                 </button>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Full-screen Media Lightbox (WhatsApp-style photo/video preview) */}
+      <AnimatePresence>
+        {lightboxMedia && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+            onClick={() => setLightboxMedia(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxMedia(null)}
+              className="absolute right-4 top-4 grid size-10 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+              aria-label="Close preview"
+            >
+              <XIcon size={20} />
+            </button>
+            {lightboxMedia.kind === 'image' ? (
+              <img
+                src={lightboxMedia.url}
+                alt="Full preview"
+                className="max-h-[88dvh] max-w-[94vw] rounded-2xl object-contain shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : (
+              <video
+                src={lightboxMedia.url}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[88dvh] max-w-[94vw] rounded-2xl shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              />
+            )}
           </motion.div>
         )}
       </AnimatePresence>

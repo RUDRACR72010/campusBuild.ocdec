@@ -1175,6 +1175,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         {tab === 'messages' ? (
           <GroupChat
             user={user}
+            userId={supabaseUserId}
             contacts={contacts}
             groups={groups}
             activeGroupId={activeGroupId}
