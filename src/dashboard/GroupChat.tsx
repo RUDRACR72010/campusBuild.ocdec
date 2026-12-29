@@ -1031,7 +1031,7 @@ export function GroupChat({
                           return (
                             <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
                               <span
-                                className={`text-[14.5px] leading-[1.42] ${m.deleted ? 'italic opacity-65' : ''}`}
+                                className={`text-[15.5px] leading-[1.48] ${m.deleted ? 'italic opacity-65' : ''}`}
                               >
                                 {m.deleted ? m.text : renderTextWithLinks(m.text, m.isMe)}
                               </span>
@@ -1123,7 +1123,7 @@ export function GroupChat({
                             )}
                             <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
                               {media.kind !== 'poll' && media.caption && (
-                                <span className="flex-1 text-[14.5px] leading-[1.42] whitespace-pre-wrap">
+                                <span className="flex-1 text-[15.5px] leading-[1.48] whitespace-pre-wrap">
                                   {media.caption}
                                 </span>
                               )}
@@ -1232,8 +1232,13 @@ export function GroupChat({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 8, scale: 0.95 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute bottom-[68px] left-12 w-[212px] rounded-2xl border bg-[#1f2937] p-2 text-white shadow-2xl z-30"
-                  style={{ borderColor: 'rgba(255,255,255,0.1)' }}
+                  className="absolute bottom-[68px] left-12 w-[224px] rounded-2xl border p-2 text-slate-900 shadow-2xl z-30"
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.82)',
+                    backdropFilter: 'blur(18px)',
+                    WebkitBackdropFilter: 'blur(18px)',
+                    borderColor: 'rgba(15, 23, 42, 0.1)',
+                  }}
                 >
                   {[
                     { label: 'Document', icon: '📄', bg: '#7c3aed', onClick: () => docInputRef.current?.click() },
@@ -1247,10 +1252,10 @@ export function GroupChat({
                       key={item.label}
                       type="button"
                       onClick={item.onClick}
-                      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium hover:bg-white/10 transition cursor-pointer"
+                      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-semibold text-slate-800 hover:bg-slate-900/5 transition cursor-pointer"
                     >
                       <span
-                        className="grid size-7 place-items-center rounded-lg text-[14px] shrink-0"
+                        className="grid size-8 place-items-center rounded-xl text-[15px] text-white shadow-sm shrink-0"
                         style={{ background: item.bg }}
                       >
                         {item.icon}
