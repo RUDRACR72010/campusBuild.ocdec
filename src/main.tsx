@@ -10,6 +10,7 @@ import {
   clearToken,
   isSupabaseConfigured,
   loadToken,
+  saveSessionTokens,
   supabaseFetchUser,
   supabaseGetSessionUser,
   supabaseUpdatePassword,
@@ -153,14 +154,11 @@ function App() {
     if (!hash) return
     const params = new URLSearchParams(hash)
     const token = params.get('access_token')
+    const refreshToken = params.get('refresh_token') ?? undefined
     const type = params.get('type')
     if (!token || type === 'recovery') return
 
-    try {
-      localStorage.setItem('cb_supabase_token_v1', token)
-    } catch {
-      /* ignore */
-    }
+    saveSessionTokens(token, refreshToken)
     void supabaseFetchUser(token).then((user) => {
       if (!user) return
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>

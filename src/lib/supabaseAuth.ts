@@ -9,6 +9,7 @@
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? ''
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? ''
 const TOKEN_KEY = 'cb_supabase_token_v1'
+const REFRESH_TOKEN_KEY = 'cb_supabase_refresh_token_v1'
 
 export const isSupabaseConfigured = () =>
   Boolean(
@@ -60,12 +61,26 @@ async function parseError(res: Response): Promise<string> {
   }
 }
 
-function saveToken(token?: string) {
+function saveToken(token?: string, refreshToken?: string) {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token)
     else localStorage.removeItem(TOKEN_KEY)
+    if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
+    else if (!token) localStorage.removeItem(REFRESH_TOKEN_KEY)
   } catch {
     /* ignore */
+  }
+}
+
+export function saveSessionTokens(accessToken?: string, refreshToken?: string): void {
+  saveToken(accessToken, refreshToken)
+}
+
+export function loadRefreshToken(): string | null {
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_KEY)
+  } catch {
+    return null
   }
 }
 
@@ -108,7 +123,7 @@ export async function supabaseVerifyOtp(email: string, token: string): Promise<{
   })
   if (!res.ok) return { ok: false, error: await parseError(res) }
   const data = (await res.json()) as SupabaseSessionResponse
-  if (data.access_token) saveToken(data.access_token)
+  if (data.access_token) saveToken(data.access_token, data.refresh_token)
   return { ok: true }
 }
 
@@ -155,7 +170,7 @@ export async function supabaseSignInWithPassword(
   })
   if (!res.ok) return { user: null, error: await parseError(res) }
   const data = (await res.json()) as SupabaseSessionResponse
-  if (data.access_token) saveToken(data.access_token)
+  if (data.access_token) saveToken(data.access_token, data.refresh_token)
   return { user: data.user ?? null }
 }
 
@@ -196,7 +211,32 @@ export async function supabaseFetchUser(accessToken: string): Promise<SupabaseUs
   return (await res.json()) as SupabaseUser
 }
 
-/** Validates the stored access token with Supabase Auth without throwing on network errors. */
+/** Refreshes the Supabase Auth session using the stored refresh_token. */
+export async function supabaseRefreshSession(): Promise<{ user: SupabaseUser | null; unauthorized: boolean }> {
+  const refreshToken = loadRefreshToken()
+  if (!refreshToken || !isSupabaseConfigured()) return { user: null, unauthorized: true }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    })
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      return { user: null, unauthorized: true }
+    }
+    if (!res.ok) return { user: null, unauthorized: false }
+    const data = (await res.json()) as SupabaseSessionResponse
+    if (data.access_token) {
+      saveToken(data.access_token, data.refresh_token)
+      return { user: data.user ?? null, unauthorized: false }
+    }
+    return { user: null, unauthorized: true }
+  } catch {
+    return { user: null, unauthorized: false }
+  }
+}
+
+/** Validates the stored access token with Supabase Auth and auto-refreshes if expired. */
 export async function supabaseGetSessionUser(
   accessToken: string,
 ): Promise<{ user: SupabaseUser | null; unauthorized: boolean }> {
@@ -205,7 +245,10 @@ export async function supabaseGetSessionUser(
       method: 'GET',
       headers: getHeaders(accessToken),
     })
-    if (res.status === 401 || res.status === 403) return { user: null, unauthorized: true }
+    if (res.status === 401 || res.status === 403) {
+      // Access token expired (~1h) — silently refresh using refresh_token so user stays logged in!
+      return await supabaseRefreshSession()
+    }
     if (!res.ok) return { user: null, unauthorized: false }
     return { user: (await res.json()) as SupabaseUser, unauthorized: false }
   } catch {
