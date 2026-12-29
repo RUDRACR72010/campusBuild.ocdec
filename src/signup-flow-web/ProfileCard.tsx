@@ -201,16 +201,16 @@ export function ProfileCard({ flow }: { flow: SignupFlow }) {
                 <button
                   type="button"
                   className="su-btn su-btn--sm flex-1"
-                  onClick={() => flow.onOpenDashboard?.('messages')}
+                  onClick={() => flow.onOpenDashboard?.('discover')}
                 >
-                  Open Group Chats
+                  Discover Projects
                 </button>
                 <button
                   type="button"
                   className="su-btn--ghost su-btn--sm"
-                  onClick={() => flow.onOpenDashboard?.('discover')}
+                  onClick={() => flow.onOpenDashboard?.('profile')}
                 >
-                  Explore projects
+                  Edit profile
                 </button>
               </div>
               <div className="mt-2.5 text-center text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
