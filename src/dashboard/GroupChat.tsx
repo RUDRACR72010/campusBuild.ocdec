@@ -385,7 +385,7 @@ export function GroupChat({
             <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search chats or messages…" />
           </label>
 
-          <div className="mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
+          <div className="cb-chat-tabs mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
             {([
               ['all', `All (${groups.length})`],
               ['direct', `Personal (${groups.filter((g) => g.isDirect).length})`],
@@ -568,7 +568,7 @@ export function GroupChat({
                   transition={{ duration: 0.16 }}
                   className={`cb-msg-row ${m.isMe ? 'cb-msg-row--me flex justify-end' : 'cb-msg-row--them flex justify-start'} mb-3`}
                 >
-                  <div className="relative flex flex-col">
+                  <div className={`relative flex flex-col max-w-[78%] sm:max-w-[70%] ${m.isMe ? 'items-end' : 'items-start'}`}>
                     {!m.deleted && (
                       <div className="cb-msg-actions">
                         {QUICK_REACTIONS.map((em) => (
@@ -631,10 +631,18 @@ export function GroupChat({
                         const media = !m.deleted ? parseChatMedia(m.text) : null
                         if (!media) {
                           return (
-                            <div
-                              className={`text-[13.5px] leading-snug whitespace-pre-wrap ${m.deleted ? 'italic opacity-65' : ''}`}
-                            >
-                              {m.text}
+                            <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
+                              <span
+                                className={`text-[14.5px] leading-[1.42] whitespace-pre-wrap ${m.deleted ? 'italic opacity-65' : ''}`}
+                              >
+                                {m.text}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-0.5 text-[11px] leading-none whitespace-nowrap shrink-0 pb-[2px] ${m.isMe ? 'text-[#4fae4e]' : 'text-slate-400'}`}
+                              >
+                                <span>{m.time}</span>
+                                {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#4fae4e' : '#86c586'} />}
+                              </span>
                             </div>
                           )
                         }
@@ -670,27 +678,29 @@ export function GroupChat({
                                   📄
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                  <div className="truncate text-[13px] font-semibold">{media.fileName}</div>
-                                  <div className={`text-[11px] ${m.isMe ? 'text-blue-100' : 'text-slate-500'}`}>
+                                  <div className="truncate text-[13.5px] font-semibold">{media.fileName}</div>
+                                  <div className={`text-[11px] ${m.isMe ? 'text-emerald-800' : 'text-slate-500'}`}>
                                     {media.sizeLabel ? `${media.sizeLabel} · ` : ''}Open / Download
                                   </div>
                                 </div>
                               </a>
                             )}
-                            {media.caption && (
-                              <div className="text-[13.5px] leading-snug whitespace-pre-wrap">
-                                {media.caption}
-                              </div>
-                            )}
+                            <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
+                              {media.caption && (
+                                <span className="flex-1 text-[14.5px] leading-[1.42] whitespace-pre-wrap">
+                                  {media.caption}
+                                </span>
+                              )}
+                              <span
+                                className={`inline-flex items-center gap-0.5 text-[11px] leading-none whitespace-nowrap shrink-0 pb-[2px] ${m.isMe ? 'text-[#4fae4e]' : 'text-slate-400'}`}
+                              >
+                                <span>{m.time}</span>
+                                {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#4fae4e' : '#86c586'} />}
+                              </span>
+                            </div>
                           </div>
                         )
                       })()}
-                      <div
-                        className={`mt-1 flex items-center justify-end gap-1 text-[10.5px] ${m.isMe ? 'text-blue-100' : 'text-slate-400'}`}
-                      >
-                        <span>{m.time}</span>
-                        {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#4fae4e' : '#86c586'} />}
-                      </div>
                     </div>
 
                     {m.reactions && Object.keys(m.reactions).length > 0 && (
