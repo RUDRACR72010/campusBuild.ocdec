@@ -116,6 +116,113 @@ export function GroupChat({
   const [pollQuestion, setPollQuestion] = useState('')
   const [pollOptions, setPollOptions] = useState<string[]>(['', ''])
   const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null)
+  const [showAttachMenu, setShowAttachMenu] = useState(false)
+  const [showContactShare, setShowContactShare] = useState(false)
+  const [pendingMedia, setPendingMedia] = useState<{
+    file: File
+    previewUrl: string
+    kind: 'image' | 'video' | 'audio' | 'file'
+    caption: string
+  } | null>(null)
+
+  const docInputRef = useRef<HTMLInputElement>(null)
+  const mediaInputRef = useRef<HTMLInputElement>(null)
+  const camInputRef = useRef<HTMLInputElement>(null)
+  const audioInputRef = useRef<HTMLInputElement>(null)
+
+  const stageAttachment = (file: File | undefined) => {
+    if (!file) return
+    setShowAttachMenu(false)
+    const isImage = file.type.startsWith('image/')
+    const isVideo = file.type.startsWith('video/')
+    const isAudio = file.type.startsWith('audio/')
+    const kind: 'image' | 'video' | 'audio' | 'file' = isVideo ? 'video' : isAudio ? 'audio' : isImage ? 'image' : 'file'
+    const previewUrl = isImage || isVideo || isAudio ? URL.createObjectURL(file) : ''
+    setPendingMedia({ file, previewUrl, kind, caption: draft.trim() })
+  }
+
+  const cancelPendingMedia = () => {
+    if (pendingMedia?.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl)
+    setPendingMedia(null)
+  }
+
+  const confirmSendPendingMedia = async () => {
+    if (!pendingMedia || !activeGroup) return
+    const item = pendingMedia
+    setPendingMedia(null)
+    setUploadingMedia(true)
+    const { url, kind, fileName, sizeLabel, error } = await uploadChatMedia(item.file, userId)
+    setUploadingMedia(false)
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+    if (error || !url) {
+      onNotify(error || 'Could not upload attachment.')
+      return
+    }
+    send(encodeChatMedia(kind, url, item.caption, { fileName, sizeLabel }))
+    setDraft('')
+  }
+
+  const shareContact = (person: TeammateItem) => {
+    const info = `👤 ${person.name} (@${person.handle})\n${person.college}${person.skills[0] ? ` · ${person.skills[0]}` : ''}`
+    send(info)
+    setShowContactShare(false)
+  }
+
+  const renderTextWithLinks = (text: string, isMe?: boolean) => {
+    const urlRegex = /(https?:\/\/[^\s]+)/gi
+    const parts = text.split(urlRegex)
+    const matchedUrls = text.match(urlRegex) ?? []
+    const firstUrl = matchedUrls[0]
+    let domain = ''
+    if (firstUrl) {
+      try {
+        domain = new URL(firstUrl).hostname.replace(/^www\./, '')
+      } catch {
+        domain = ''
+      }
+    }
+    return (
+      <div className="space-y-1.5">
+        <span className="whitespace-pre-wrap">
+          {parts.map((part, i) =>
+            /^https?:\/\//i.test(part) ? (
+              <a
+                key={i}
+                href={part}
+                target="_blank"
+                rel="noreferrer"
+                className={`underline font-medium break-all ${isMe ? 'text-[#0284c7]' : 'text-[#2563EB]'}`}
+              >
+                {part}
+              </a>
+            ) : (
+              part
+            ),
+          )}
+        </span>
+        {firstUrl && domain && (
+          <a
+            href={firstUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
+              isMe
+                ? 'border-emerald-700/15 bg-white/65 hover:bg-white'
+                : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+            }`}
+          >
+            <span className="grid size-8 place-items-center rounded-lg bg-blue-100 text-[15px] shrink-0">
+              🔗
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12px] font-bold text-slate-900">{domain}</div>
+              <div className="truncate text-[11px] text-slate-500">{firstUrl}</div>
+            </div>
+          </a>
+        )}
+      </div>
+    )
+  }
 
   const forwardMessageTo = (targetGroupId: string) => {
     if (!forwardingMsg) return
@@ -924,9 +1031,9 @@ export function GroupChat({
                           return (
                             <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
                               <span
-                                className={`text-[14.5px] leading-[1.42] whitespace-pre-wrap ${m.deleted ? 'italic opacity-65' : ''}`}
+                                className={`text-[14.5px] leading-[1.42] ${m.deleted ? 'italic opacity-65' : ''}`}
                               >
-                                {m.text}
+                                {m.deleted ? m.text : renderTextWithLinks(m.text, m.isMe)}
                               </span>
                               <span
                                 className={`inline-flex items-center gap-0.5 text-[11px] leading-none whitespace-nowrap shrink-0 pb-[2px] ${m.isMe ? 'text-[#4fae4e]' : 'text-slate-400'}`}
@@ -1088,6 +1195,12 @@ export function GroupChat({
           </AnimatePresence>
 
           <div className="relative cb-chat-inputbar">
+            {/* Hidden file inputs triggered by WhatsApp Attach Menu */}
+            <input ref={docInputRef} type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.zip" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; stageAttachment(f) }} />
+            <input ref={mediaInputRef} type="file" accept="image/*,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; stageAttachment(f) }} />
+            <input ref={camInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; stageAttachment(f) }} />
+            <input ref={audioInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; stageAttachment(f) }} />
+
             <AnimatePresence>
               {showEmoji && (
                 <motion.div
@@ -1111,38 +1224,65 @@ export function GroupChat({
               )}
             </AnimatePresence>
 
+            {/* WhatsApp-style Attach Menu */}
+            <AnimatePresence>
+              {showAttachMenu && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 8, scale: 0.95 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute bottom-[68px] left-12 w-[212px] rounded-2xl border bg-[#1f2937] p-2 text-white shadow-2xl z-30"
+                  style={{ borderColor: 'rgba(255,255,255,0.1)' }}
+                >
+                  {[
+                    { label: 'Document', icon: '📄', bg: '#7c3aed', onClick: () => docInputRef.current?.click() },
+                    { label: 'Photos & videos', icon: '🖼️', bg: '#2563eb', onClick: () => mediaInputRef.current?.click() },
+                    { label: 'Camera', icon: '📷', bg: '#e11d48', onClick: () => camInputRef.current?.click() },
+                    { label: 'Audio', icon: '🎧', bg: '#ea580c', onClick: () => audioInputRef.current?.click() },
+                    { label: 'Contact', icon: '👤', bg: '#0284c7', onClick: () => { setShowAttachMenu(false); setShowContactShare(true) } },
+                    { label: 'Poll', icon: '📊', bg: '#d97706', onClick: () => { setShowAttachMenu(false); setShowPollModal(true) } },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.onClick}
+                      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] font-medium hover:bg-white/10 transition cursor-pointer"
+                    >
+                      <span
+                        className="grid size-7 place-items-center rounded-lg text-[14px] shrink-0"
+                        style={{ background: item.bg }}
+                      >
+                        {item.icon}
+                      </span>
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <button
               type="button"
               className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
-              onClick={() => setShowEmoji((e) => !e)}
+              onClick={() => {
+                setShowEmoji((e) => !e)
+                setShowAttachMenu(false)
+              }}
               title="Emoji picker"
             >
               <SmileIcon size={20} />
             </button>
-            <label
-              className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
-              title="Send photo, video, PDF, or file"
-            >
-              <LinkIcon size={18} />
-              <input
-                type="file"
-                accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.zip"
-                className="hidden"
-                disabled={uploadingMedia}
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  void handleMediaPick(file)
-                }}
-              />
-            </label>
             <button
               type="button"
-              className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0 text-[16px]"
-              onClick={() => setShowPollModal(true)}
-              title="Create poll"
+              className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
+              onClick={() => {
+                setShowAttachMenu((s) => !s)
+                setShowEmoji(false)
+              }}
+              title="Attach document, photo, video, audio, contact, or poll"
             >
-              📊
+              <PlusIcon size={20} />
             </button>
             {uploadingMedia && (
               <span className="text-[11px] font-semibold text-[#2563EB] shrink-0">
@@ -1632,6 +1772,113 @@ export function GroupChat({
                 <button type="button" className="cb-btn-primary" onClick={createGroup}>
                   Create Group
                 </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Preview Photo / Video / Document BEFORE sending (WhatsApp-style) */}
+      <AnimatePresence>
+        {pendingMedia && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={cancelPendingMedia}>
+            <motion.div
+              className="cb-modal p-5"
+              style={{ maxWidth: 460 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="su-display text-[17px] font-bold">Preview before sending</h3>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={cancelPendingMedia}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+              <div className="rounded-2xl bg-slate-100 p-3 flex items-center justify-center min-h-[160px] max-h-[300px] overflow-hidden">
+                {pendingMedia.kind === 'image' && (
+                  <img src={pendingMedia.previewUrl} alt="Preview" className="max-h-[270px] rounded-xl object-contain" />
+                )}
+                {pendingMedia.kind === 'video' && (
+                  <video src={pendingMedia.previewUrl} controls playsInline className="max-h-[270px] rounded-xl bg-black" />
+                )}
+                {pendingMedia.kind === 'audio' && (
+                  <audio src={pendingMedia.previewUrl} controls className="w-full" />
+                )}
+                {pendingMedia.kind === 'file' && (
+                  <div className="flex items-center gap-3 p-3 bg-white rounded-xl border w-full" style={{ borderColor: 'var(--cb-line)' }}>
+                    <span className="text-[28px]">📄</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-bold text-[14px]">{pendingMedia.file.name}</div>
+                      <div className="text-[12px] text-slate-500">{(pendingMedia.file.size / 1024).toFixed(1)} KB</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <input
+                className="cb-input mt-3"
+                placeholder="Add a caption (optional)…"
+                value={pendingMedia.caption}
+                onChange={(e) => setPendingMedia((cur) => (cur ? { ...cur, caption: e.target.value } : null))}
+                onKeyDown={(e) => e.key === 'Enter' && void confirmSendPendingMedia()}
+              />
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" className="cb-btn-ghost" onClick={cancelPendingMedia}>
+                  Cancel
+                </button>
+                <button type="button" className="cb-btn-primary" onClick={() => void confirmSendPendingMedia()}>
+                  <SendIcon size={14} /> Send
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Share Contact Card */}
+      <AnimatePresence>
+        {showContactShare && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowContactShare(false)}>
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 400 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="su-display text-[17px] font-bold">👤 Share Contact</h3>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={() => setShowContactShare(false)}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+              <div className="space-y-2 max-h-[280px] overflow-y-auto">
+                {contacts.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => shareContact(c)}
+                    className="flex w-full items-center gap-3 rounded-xl border p-2.5 text-left hover:bg-slate-50 cursor-pointer"
+                    style={{ borderColor: 'var(--cb-line)' }}
+                  >
+                    {c.avatar ? (
+                      <img src={c.avatar} alt={c.name} className="size-9 rounded-full object-cover shrink-0" />
+                    ) : (
+                      <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white shrink-0">
+                        {c.name[0]?.toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13.5px] font-semibold">{c.name}</div>
+                      <div className="truncate text-[11px]" style={{ color: 'var(--cb-ink-3)' }}>
+                        @{c.handle} · {c.college}
+                      </div>
+                    </div>
+                    <span className="text-[12px] font-bold text-[#2563EB] shrink-0">Share</span>
+                  </button>
+                ))}
               </div>
             </motion.div>
           </motion.div>
