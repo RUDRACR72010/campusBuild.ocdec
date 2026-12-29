@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { AccountResult } from '../signup-flow-web/useSignupFlow'
-import { encodeChatMedia, parseChatMedia, uploadChatMedia } from '../lib/supabaseStorage'
-import { PROJECT_COVERS, type ChatGroup, type ChatMember, type ChatMessage, type TeammateItem } from './data'
+import { encodeChatMedia, parseChatMedia, uploadCampusImage, uploadChatMedia } from '../lib/supabaseStorage'
+import { dbRemoveConversationMember, dbSetConversationMemberAdmin, dbUpdateConversationAvatar } from '../lib/supabaseDb'
+import { type ChatGroup, type ChatMember, type ChatMessage, type TeammateItem } from './data'
 import {
   DoubleCheckIcon,
   InfoIcon,
@@ -81,6 +82,8 @@ export function GroupChat({
   // New group state
   const [newName, setNewName] = useState('')
   const [newDesc, setNewDesc] = useState('')
+  const [newGroupAvatar, setNewGroupAvatar] = useState('')
+  const [uploadingGroupAvatar, setUploadingGroupAvatar] = useState(false)
   const [pickedIds, setPickedIds] = useState<string[]>([])
 
   // Add person form state
@@ -185,20 +188,62 @@ export function GroupChat({
     onPersistMessagePatch?.(msgId, { deleted: true, text: 'This message was deleted', reactions: {} })
   }
 
+  const handleGroupAvatarUpload = async (file: File | undefined, targetGroupId?: string) => {
+    if (!file) return
+    setUploadingGroupAvatar(true)
+    const { url, error } = await uploadCampusImage('avatars', file, userId)
+    setUploadingGroupAvatar(false)
+    if (error || !url) {
+      onNotify(error || 'Could not upload group photo')
+      return
+    }
+    if (targetGroupId) {
+      onUpdateGroup(targetGroupId, (g) => ({ ...g, avatar: url }))
+      void dbUpdateConversationAvatar(targetGroupId, url)
+      onNotify('Group photo updated!')
+    } else {
+      setNewGroupAvatar(url)
+    }
+  }
+
+  const toggleMemberAdmin = (member: ChatMember) => {
+    if (!activeGroup || activeGroup.isDirect) return
+    const nextAdmin = !member.isAdmin
+    onUpdateGroup(activeGroup.id, (g) => ({
+      ...g,
+      members: g.members.map((m) =>
+        (m.id && member.id ? m.id === member.id : m.name === member.name)
+          ? { ...m, isAdmin: nextAdmin, role: nextAdmin ? 'Admin' : 'Member' }
+          : m,
+      ),
+    }))
+    if (member.id && /^[0-9a-f-]{36}$/i.test(member.id)) {
+      void dbSetConversationMemberAdmin(activeGroup.id, member.id, nextAdmin)
+    }
+    onNotify(nextAdmin ? `${member.name} is now an Admin` : `${member.name} is no longer an Admin`)
+  }
+
   const createGroup = () => {
-    if (newName.trim().length < 2 || pickedIds.length === 0) return
+    if (newName.trim().length < 2) {
+      onNotify('Please enter a group name (at least 2 characters).')
+      return
+    }
+    if (pickedIds.length === 0) {
+      onNotify('Please select at least 1 member for the group.')
+      return
+    }
     const selected = contacts.filter((t) => pickedIds.includes(t.id))
     const newGroup: ChatGroup = {
       id: `grp-${Date.now()}`,
       name: newName.trim(),
-      subtitle: `${selected.length + 1} members · Cross-college`,
-      description: newDesc.trim() || 'Cross-college student project group.',
-      avatar: PROJECT_COVERS[groups.length % PROJECT_COVERS.length]!,
+      subtitle: `${selected.length + 1} members · Group chat`,
+      description: newDesc.trim() || 'Student collaboration group.',
+      avatar: newGroupAvatar,
       unread: 0,
       isDirect: false,
       members: [
-        { id: 'me', name: user.name, college: user.college || 'Your College', role: 'Admin', avatar: user.photo, online: true, isAdmin: true },
-        ...selected.map((t) => ({ id: t.id, name: t.name, college: t.college, role: t.skills[0] || 'Builder', avatar: t.avatar, online: true })),
+        { id: userId ?? 'me', name: user.name, college: user.college || 'Your College', role: 'Admin', avatar: user.photo, online: true, isAdmin: true },
+        ...selected.map((t) => ({ id: t.id, name: t.name, college: t.college, role: 'Member', avatar: t.avatar || null, online: true, isAdmin: false })),
       ],
       messages: [
         {
@@ -210,14 +255,6 @@ export function GroupChat({
           time: nowTime(),
           system: true,
         },
-        {
-          id: `hi-${Date.now() + 1}`,
-          senderName: selected[0]!.name,
-          senderCollege: selected[0]!.college,
-          senderAvatar: selected[0]!.avatar,
-          text: `Hey ${user.name.split(' ')[0]}! Excited to collaborate on "${newName.trim()}" 🚀`,
-          time: nowTime(),
-        },
       ],
     }
     onCreateGroup(newGroup)
@@ -225,8 +262,10 @@ export function GroupChat({
     setMobileView('chat')
     setNewName('')
     setNewDesc('')
+    setNewGroupAvatar('')
+    setPickedIds([])
     setShowNewGroup(false)
-    onNotify(`Group "${newGroup.name}" created`)
+    onNotify(`Group "${newGroup.name}" created!`)
   }
 
   const startDirectChat = (person: TeammateItem) => {
@@ -854,13 +893,30 @@ export function GroupChat({
               </button>
             </div>
             <div className="p-4 text-center border-b" style={{ borderColor: 'var(--cb-line)' }}>
-              {activeGroup.avatar ? (
-                <img src={activeGroup.avatar} alt={activeGroup.name} className="mx-auto size-16 rounded-2xl object-cover shadow-sm" />
-              ) : (
-                <span className="mx-auto grid size-16 rounded-2xl place-items-center bg-blue-600 text-xl font-bold text-white">
-                  {activeGroup.name[0]?.toUpperCase()}
-                </span>
-              )}
+              <div className="relative mx-auto w-fit">
+                {activeGroup.avatar ? (
+                  <img src={activeGroup.avatar} alt={activeGroup.name} className="mx-auto size-16 rounded-2xl object-cover shadow-sm" />
+                ) : (
+                  <span className="mx-auto grid size-16 rounded-2xl place-items-center bg-blue-600 text-xl font-bold text-white">
+                    {activeGroup.name[0]?.toUpperCase()}
+                  </span>
+                )}
+                {!activeGroup.isDirect && (
+                  <label
+                    className="absolute -bottom-1 -right-1 rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white shadow cursor-pointer hover:bg-[#1D4ED8]"
+                    title="Change group photo"
+                  >
+                    {uploadingGroupAvatar ? '…' : 'Edit'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingGroupAvatar}
+                      onChange={(e) => void handleGroupAvatarUpload(e.target.files?.[0], activeGroup.id)}
+                    />
+                  </label>
+                )}
+              </div>
               <div className="su-display mt-2.5 text-[15.5px] font-bold">{activeGroup.name}</div>
               <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
                 {activeGroup.subtitle}
@@ -904,7 +960,7 @@ export function GroupChat({
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-[13px] font-semibold">{m.name}</span>
                       {m.isAdmin && (
-                        <span className="rounded px-1.5 py-0.5 text-[9.5px] font-bold" style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}>
+                        <span className="rounded px-1.5 py-0.5 text-[9.5px] font-bold" style={{ background: 'rgba(22,163,74,0.12)', color: '#15803d' }}>
                           Admin
                         </span>
                       )}
@@ -912,6 +968,29 @@ export function GroupChat({
                     <div className="truncate text-[11px]" style={{ color: 'var(--cb-ink-3)' }}>
                       {m.role} · {m.college}
                     </div>
+                    {!activeGroup.isDirect && m.id !== userId && m.name !== user.name && (
+                      <div className="mt-1 flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="text-[10.5px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                          onClick={() => toggleMemberAdmin(m)}
+                        >
+                          {m.isAdmin ? 'Remove Admin' : 'Make Admin'}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-[10.5px] font-semibold text-red-500 hover:underline cursor-pointer"
+                          onClick={() => {
+                            if (m.id && /^[0-9a-f-]{36}$/i.test(m.id)) {
+                              void dbRemoveConversationMember(activeGroup.id, m.id)
+                            }
+                            removeMemberFromActiveGroup(m.name)
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {!activeGroup.isDirect && m.name !== user.name && !m.isAdmin && (
                     <button
@@ -1099,6 +1178,25 @@ export function GroupChat({
                 <button type="button" className="cursor-pointer text-slate-400" onClick={() => setShowNewGroup(false)}>
                   <XIcon size={18} />
                 </button>
+              </div>
+              <div className="flex items-center gap-3 mb-4">
+                {newGroupAvatar ? (
+                  <img src={newGroupAvatar} alt="Group preview" className="size-14 rounded-2xl object-cover border shrink-0" style={{ borderColor: 'var(--cb-line)' }} />
+                ) : (
+                  <span className="grid size-14 rounded-2xl place-items-center bg-blue-50 text-[18px] font-bold text-[#2563EB] border border-dashed border-blue-200 shrink-0">
+                    {newName.trim() ? newName.trim()[0]?.toUpperCase() : 'G'}
+                  </span>
+                )}
+                <label className="cb-btn-ghost cursor-pointer" style={{ height: 34, fontSize: 12.5 }}>
+                  {uploadingGroupAvatar ? 'Uploading…' : newGroupAvatar ? 'Change Group Photo' : 'Upload Group Photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingGroupAvatar}
+                    onChange={(e) => void handleGroupAvatarUpload(e.target.files?.[0])}
+                  />
+                </label>
               </div>
               <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
                 Group Name

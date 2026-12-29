@@ -748,6 +748,66 @@ export async function dbAddMemberToConversation(
   }
 }
 
+export async function dbSetConversationMemberAdmin(
+  conversationId: string,
+  userId: string,
+  isAdmin: boolean,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/conversation_members?conversation_id=eq.${encodeURIComponent(conversationId)}&user_id=eq.${encodeURIComponent(userId)}`,
+      {
+        method: 'PATCH',
+        headers: getHeaders(undefined, 'return=minimal'),
+        body: JSON.stringify({ is_admin: isAdmin, role: isAdmin ? 'Admin' : 'Member' }),
+      },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbRemoveConversationMember(
+  conversationId: string,
+  userId: string,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/conversation_members?conversation_id=eq.${encodeURIComponent(conversationId)}&user_id=eq.${encodeURIComponent(userId)}`,
+      {
+        method: 'DELETE',
+        headers: getHeaders(undefined, 'return=minimal'),
+      },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbUpdateConversationAvatar(
+  conversationId: string,
+  avatar: string,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/conversations?id=eq.${encodeURIComponent(conversationId)}`,
+      {
+        method: 'PATCH',
+        headers: getHeaders(undefined, 'return=minimal'),
+        body: JSON.stringify({ avatar }),
+      },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 export async function dbSendMessage(
   conversationId: string,
   msg: ChatMessage,
