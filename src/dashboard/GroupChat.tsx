@@ -385,16 +385,21 @@ export function GroupChat({
             <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search chats or messages…" />
           </label>
 
-          <div className="mt-2.5 flex items-center gap-1.5">
-            {(['all', 'unread', 'groups', 'direct'] as ChatFilter[]).map((f) => (
+          <div className="mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
+            {([
+              ['all', `All (${groups.length})`],
+              ['direct', `Personal (${groups.filter((g) => g.isDirect).length})`],
+              ['groups', `Groups (${groups.filter((g) => !g.isDirect).length})`],
+              ['unread', 'Unread'],
+            ] as [ChatFilter, string][]).map(([id, label]) => (
               <button
-                key={f}
+                key={id}
                 type="button"
-                className="cb-chat-filter capitalize"
-                data-on={chatTab === f ? '' : undefined}
-                onClick={() => setChatTab(f)}
+                className="cb-chat-filter"
+                data-on={chatTab === id ? '' : undefined}
+                onClick={() => setChatTab(id)}
               >
-                {f}
+                {label}
               </button>
             ))}
           </div>
