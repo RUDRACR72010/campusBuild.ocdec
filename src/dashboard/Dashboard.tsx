@@ -377,6 +377,18 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           })
         },
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'team_invites' },
+        () => {
+          void dbFetchFriendData(supabaseUserId).then((friendData) => {
+            if (!friendData) return
+            setIncomingFriends(friendData.incoming)
+            setInvitedIds(friendData.sentPendingIds)
+            setFriendIds(friendData.friendIds)
+          })
+        },
+      )
       .subscribe()
 
     return () => {
@@ -400,6 +412,22 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
     })
   }, [tab, isLiveDb, supabaseUserId, myProjectCount])
+
+  // Refresh real friend requests & student directory whenever opening Find Teammates
+  useEffect(() => {
+    if (tab !== 'teammates' || !isLiveDb || !supabaseUserId) return
+    void Promise.all([
+      dbFetchDirectoryProfiles(supabaseUserId),
+      dbFetchFriendData(supabaseUserId),
+    ]).then(([remoteProfiles, friendData]) => {
+      if (remoteProfiles !== null) setContacts(remoteProfiles)
+      if (friendData) {
+        setIncomingFriends(friendData.incoming)
+        setInvitedIds(friendData.sentPendingIds)
+        setFriendIds(friendData.friendIds)
+      }
+    })
+  }, [tab, isLiveDb, supabaseUserId])
 
   // Refresh real conversations whenever opening the Chats tab
   useEffect(() => {
@@ -592,7 +620,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       ),
     )
     if (isLiveDb && supabaseUserId) {
-      void dbSendMessage(groupId, msg, supabaseUserId)
+      void dbSendMessage(groupId, msg, supabaseUserId).then((ok) => {
+        if (!ok) {
+          notify('Message could not be delivered. Reopening chat to sync…')
+          void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
+            if (convs !== null) setGroups(convs)
+          })
+        }
+      })
     }
   }
 
@@ -764,7 +799,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       notify(`Friend request cancelled for ${name}`)
     } else {
       setInvitedIds((list) => [...list, id])
-      if (supabaseUserId) void dbSendTeamInvite(supabaseUserId, id, name)
+      if (supabaseUserId) {
+        void dbSendTeamInvite(supabaseUserId, id, name).then((ok) => {
+          if (!ok) {
+            setInvitedIds((list) => list.filter((x) => x !== id))
+            notify(`Could not send friend request to ${name}. Please try again.`)
+          }
+        })
+      }
       notify(`Friend request sent to ${name}!`)
     }
   }
@@ -782,15 +824,19 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
   }
 
-  const startFriendChat = (friend: TeammateItem) => {
-    const existing = groups.find((g) => g.isDirect && g.members.some((m) => m.id === friend.id || m.name === friend.name))
+  const startFriendChat = async (friend: TeammateItem) => {
+    const dmId = `dm-${[supabaseUserId ?? 'me', friend.id].sort().join('-')}`
+    const existing = groups.find((g) => g.id === dmId || (g.isDirect && g.members.some((m) => m.id === friend.id)))
     if (existing) {
       selectGroup(existing.id)
       setTab('messages')
+      if (isLiveDb && supabaseUserId) {
+        await dbAddMemberToConversation(existing.id, friend.id, friend.skills[0] || 'Friend')
+      }
       return
     }
     const dm: ChatGroup = {
-      id: `dm-${[supabaseUserId ?? 'me', friend.id].sort().join('-')}`,
+      id: dmId,
       name: friend.name,
       subtitle: `${friend.college} · Direct Message`,
       avatar: friend.avatar || PROJECT_COVERS[0]!,
@@ -802,9 +848,26 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       ],
       messages: [],
     }
-    handleCreateGroup(dm)
-    setActiveGroupId(dm.id)
+    setGroups((prev) => (prev.some((g) => g.id === dmId) ? prev : [dm, ...prev]))
+    setActiveGroupId(dmId)
     setTab('messages')
+    if (isLiveDb && supabaseUserId) {
+      await dbCreateConversation({
+        id: dmId,
+        name: dm.name,
+        subtitle: dm.subtitle,
+        avatar: dm.avatar,
+        isDirect: true,
+        createdBy: supabaseUserId,
+        memberIds: [
+          { userId: supabaseUserId, role: 'Member', isAdmin: true },
+          { userId: friend.id, role: friend.skills[0] || 'Friend', isAdmin: false },
+        ],
+      })
+      await dbAddMemberToConversation(dmId, friend.id, friend.skills[0] || 'Friend')
+      const refreshed = await dbFetchConversations(supabaseUserId, PROJECT_COVERS)
+      if (refreshed !== null) setGroups(refreshed)
+    }
   }
 
   const submitIdea = () => {
@@ -1471,7 +1534,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 {t.college}
                               </div>
                               <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
-                                {t.year} · {t.projects} projects shipped
+                                @{t.handle} · {t.year}
                               </div>
                             </div>
                           </div>
@@ -1501,7 +1564,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 type="button"
                                 className="cb-btn-primary shrink-0"
                                 style={{ height: 34, padding: '0 13px', fontSize: 12.5, background: '#16a34a' }}
-                                onClick={() => startFriendChat(t)}
+                                onClick={() => void startFriendChat(t)}
                               >
                                 <MessageIcon size={13} /> Message
                               </button>
