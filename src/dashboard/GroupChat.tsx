@@ -115,6 +115,25 @@ export function GroupChat({
   const [showPollModal, setShowPollModal] = useState(false)
   const [pollQuestion, setPollQuestion] = useState('')
   const [pollOptions, setPollOptions] = useState<string[]>(['', ''])
+  const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null)
+
+  const forwardMessageTo = (targetGroupId: string) => {
+    if (!forwardingMsg) return
+    const target = groups.find((g) => g.id === targetGroupId)
+    const fwd: ChatMessage = {
+      id: `fwd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      senderName: user.name,
+      senderCollege: user.college || 'Student',
+      senderAvatar: user.photo,
+      text: forwardingMsg.text,
+      time: nowTime(),
+      isMe: true,
+      read: true,
+    }
+    onSendMessage(targetGroupId, fwd)
+    setForwardingMsg(null)
+    onNotify(`Forwarded to ${target?.name || 'chat'} ↪`)
+  }
 
   const togglePinChat = (id: string) => {
     setPinnedIds((prev) => {
@@ -812,6 +831,14 @@ export function GroupChat({
                           title={starredIds.includes(m.id) ? 'Unstar' : 'Star'}
                         >
                           {starredIds.includes(m.id) ? '★' : '☆'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cb-msg-act-btn"
+                          onClick={() => setForwardingMsg(m)}
+                          title="Forward"
+                        >
+                          ↪
                         </button>
                         <button
                           type="button"
@@ -1570,6 +1597,55 @@ export function GroupChat({
                 <button type="button" className="cb-btn-primary" onClick={createGroup}>
                   Create Group
                 </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Forward Message (WhatsApp-style) */}
+      <AnimatePresence>
+        {forwardingMsg && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setForwardingMsg(null)}>
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 400 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="su-display text-[17px] font-bold">↪ Forward message to</h3>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={() => setForwardingMsg(null)}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+              <div className="space-y-2 max-h-[280px] overflow-y-auto">
+                {groups.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => forwardMessageTo(g.id)}
+                    className="flex w-full items-center gap-3 rounded-xl border p-2.5 text-left hover:bg-slate-50 cursor-pointer"
+                    style={{ borderColor: 'var(--cb-line)' }}
+                  >
+                    {g.avatar ? (
+                      <img src={g.avatar} alt={g.name} className="size-9 rounded-full object-cover shrink-0" />
+                    ) : (
+                      <span className="grid size-9 place-items-center rounded-full bg-blue-600 text-xs font-bold text-white shrink-0">
+                        {g.name[0]?.toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13.5px] font-semibold">{g.name}</div>
+                      <div className="truncate text-[11px]" style={{ color: 'var(--cb-ink-3)' }}>
+                        {g.isDirect ? 'Personal Chat' : `${g.members.length} members`}
+                      </div>
+                    </div>
+                    <span className="text-[12px] font-bold text-[#2563EB] shrink-0">Send</span>
+                  </button>
+                ))}
               </div>
             </motion.div>
           </motion.div>

@@ -75,11 +75,17 @@ const initialsOf = (name: string) =>
     .join('')
 
 function Avatar({ src, name, size = 36 }: { src: string | null; name: string; size?: number }) {
-  if (src) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    setFailed(false)
+  }, [src])
+  if (src && !failed) {
     return (
       <img
+        key={src}
         src={src}
         alt={name}
+        onError={() => setFailed(true)}
         style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
       />
     )
@@ -308,6 +314,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         if (profile.portfolio_url) setEditPortfolio(profile.portfolio_url)
         if (profile.year_branch) setEditYearBranch(profile.year_branch)
         if (profile.availability) setEditAvailability(profile.availability)
+        // Always sync saved profile photo from public.profiles so edited avatars persist after refresh!
+        if (profile.avatar_url && profile.avatar_url !== user.photo) {
+          onUpdateUser({ ...user, photo: profile.avatar_url })
+        }
       } else {
         // Ensure existing auth accounts also appear in the real Find Teammates directory
         void dbUpsertProfile({
@@ -541,9 +551,33 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     })
   }, [tab, isLiveDb, supabaseUserId])
 
+  const playChime = () => {
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!Ctx) return
+      const ctx = new Ctx()
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(660, ctx.currentTime)
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08)
+      gain.gain.setValueAtTime(0.06, ctx.currentTime)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start()
+      osc.stop(ctx.currentTime + 0.2)
+    } catch {
+      /* ignore autoplay blocks */
+    }
+  }
+
   const notify = (msg: string) => {
     setToast(msg)
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800)
+    if (msg.startsWith('💬') || msg.startsWith('👋') || msg.startsWith('🚀')) {
+      playChime()
+    }
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000)
   }
 
   const filteredProjects = useMemo(() => {
@@ -669,7 +703,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
     onUpdateUser({ ...user, photo: url })
     if (supabaseUserId) {
-      void dbUpsertProfile({
+      const saved = await dbUpsertProfile({
         id: supabaseUserId,
         email: user.email,
         name: user.name,
@@ -678,8 +712,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         skills: editSkills,
         bio: editBio.trim(),
         github_url: editGithub.trim(),
+        linkedin_url: editLinkedin.trim(),
+        portfolio_url: editPortfolio.trim(),
+        year_branch: editYearBranch.trim(),
+        availability: editAvailability,
         avatar_url: url,
       })
+      notify(saved ? 'Profile photo updated & saved!' : 'Photo updated locally (could not sync to Supabase)')
+      return
     }
     notify(mode === 'storage' ? 'Profile photo uploaded!' : 'Profile photo updated!')
   }
