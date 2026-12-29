@@ -107,7 +107,16 @@ const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof CompassIcon }[]
 ]
 
 export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogout }: DashboardProps) {
-  const [tab, setTab] = useState<DashboardTab>(initialTab)
+  const [tab, setTab] = useState<DashboardTab>(() => {
+    try {
+      const saved = localStorage.getItem('cb_active_tab_v1') as DashboardTab | null
+      const valid: DashboardTab[] = ['discover', 'teammates', 'teams', 'messages', 'profile', 'admin']
+      if (saved && valid.includes(saved)) return saved
+    } catch {
+      /* ignore */
+    }
+    return initialTab
+  })
   const [search, setSearch] = useState('')
   const [skillFilter, setSkillFilter] = useState<string>('All')
   const [projects, setProjects] = useState<ProjectItem[]>(() => (isSupabaseConfigured() ? [] : INITIAL_PROJECTS))
@@ -129,8 +138,32 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       return INITIAL_GROUPS
     }
   })
-  const [activeGroupId, setActiveGroupId] = useState<string>(() => (isSupabaseConfigured() ? '' : INITIAL_GROUPS[0]!.id))
+  const [activeGroupId, setActiveGroupId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('cb_active_group_v1')
+      if (saved) return saved
+    } catch {
+      /* ignore */
+    }
+    return isSupabaseConfigured() ? '' : INITIAL_GROUPS[0]!.id
+  })
   const [hydrating, setHydrating] = useState<boolean>(() => isSupabaseConfigured())
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('cb_active_tab_v1', tab)
+    } catch {
+      /* ignore */
+    }
+  }, [tab])
+
+  useEffect(() => {
+    try {
+      if (activeGroupId) localStorage.setItem('cb_active_group_v1', activeGroupId)
+    } catch {
+      /* ignore */
+    }
+  }, [activeGroupId])
 
   useEffect(() => {
     try {
@@ -255,7 +288,16 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       if (incoming) setIncomingRequests(incoming)
       if (convs !== null) {
         setGroups(convs)
-        if (convs[0]) setActiveGroupId(convs[0].id)
+        setActiveGroupId((cur) => {
+          if (cur && convs.some((c) => c.id === cur)) return cur
+          try {
+            const saved = localStorage.getItem('cb_active_group_v1')
+            if (saved && convs.some((c) => c.id === saved)) return saved
+          } catch {
+            /* ignore */
+          }
+          return convs[0]?.id ?? ''
+        })
       }
       if (profile) {
         if (profile.college) setEditCollege(profile.college)

@@ -250,6 +250,12 @@ function App() {
   const handleLogout = () => {
     void logOut()
     saveSession(null)
+    try {
+      localStorage.removeItem('cb_active_tab_v1')
+      localStorage.removeItem('cb_active_group_v1')
+    } catch {
+      /* ignore */
+    }
     setInDashboard(false)
     setAccount(null)
   }
