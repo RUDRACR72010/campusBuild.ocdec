@@ -1232,17 +1232,17 @@ export function GroupChat({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 8, scale: 0.95 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute bottom-[68px] left-12 w-[224px] rounded-2xl border p-2 text-slate-900 shadow-2xl z-30"
+                  className="absolute bottom-[64px] left-12 w-[176px] rounded-2xl border p-1.5 text-slate-900 shadow-xl z-30"
                   style={{
-                    background: 'rgba(255, 255, 255, 0.82)',
-                    backdropFilter: 'blur(18px)',
-                    WebkitBackdropFilter: 'blur(18px)',
-                    borderColor: 'rgba(15, 23, 42, 0.1)',
+                    background: 'rgba(255, 255, 255, 0.58)',
+                    backdropFilter: 'blur(20px)',
+                    WebkitBackdropFilter: 'blur(20px)',
+                    borderColor: 'rgba(255, 255, 255, 0.65)',
                   }}
                 >
                   {[
                     { label: 'Document', icon: '📄', bg: '#7c3aed', onClick: () => docInputRef.current?.click() },
-                    { label: 'Photos & videos', icon: '🖼️', bg: '#2563eb', onClick: () => mediaInputRef.current?.click() },
+                    { label: 'Media', icon: '🖼️', bg: '#2563eb', onClick: () => mediaInputRef.current?.click() },
                     { label: 'Camera', icon: '📷', bg: '#e11d48', onClick: () => camInputRef.current?.click() },
                     { label: 'Audio', icon: '🎧', bg: '#ea580c', onClick: () => audioInputRef.current?.click() },
                     { label: 'Contact', icon: '👤', bg: '#0284c7', onClick: () => { setShowAttachMenu(false); setShowContactShare(true) } },
@@ -1252,10 +1252,10 @@ export function GroupChat({
                       key={item.label}
                       type="button"
                       onClick={item.onClick}
-                      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-[14px] font-semibold text-slate-800 hover:bg-slate-900/5 transition cursor-pointer"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-[13px] font-semibold text-slate-800 hover:bg-white/60 transition cursor-pointer"
                     >
                       <span
-                        className="grid size-8 place-items-center rounded-xl text-[15px] text-white shadow-sm shrink-0"
+                        className="grid size-6 place-items-center rounded-lg text-[12px] text-white shadow-sm shrink-0"
                         style={{ background: item.bg }}
                       >
                         {item.icon}
