@@ -689,7 +689,7 @@ export function GroupChat({
                         className={`mt-1 flex items-center justify-end gap-1 text-[10.5px] ${m.isMe ? 'text-blue-100' : 'text-slate-400'}`}
                       >
                         <span>{m.time}</span>
-                        {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#bae6fd' : '#e2e8f0'} />}
+                        {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#4fae4e' : '#86c586'} />}
                       </div>
                     </div>
 
