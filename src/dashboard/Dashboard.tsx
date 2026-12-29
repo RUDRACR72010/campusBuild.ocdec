@@ -677,14 +677,37 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       ),
     )
     if (isLiveDb && supabaseUserId) {
-      void dbSendMessage(groupId, msg, supabaseUserId).then((ok) => {
-        if (!ok) {
-          notify('Message could not be delivered. Reopening chat to sync…')
-          void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
-            if (convs !== null) setGroups(convs)
+      void (async () => {
+        const first = await dbSendMessage(groupId, msg, supabaseUserId)
+        if (first.ok) return
+
+        // Auto-repair: ensure conversation & both members exist, then retry ONCE
+        const grp = groupsRef.current.find((g) => g.id === groupId)
+        if (grp) {
+          const uuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+          const memberIds = [
+            { userId: supabaseUserId, role: 'Member', isAdmin: true },
+            ...grp.members
+              .filter((m) => m.id && m.id !== supabaseUserId && uuidLike.test(m.id))
+              .map((m) => ({ userId: m.id!, role: m.role || 'Member', isAdmin: false })),
+          ]
+          await dbCreateConversation({
+            id: grp.id,
+            name: grp.name,
+            subtitle: grp.subtitle,
+            description: grp.description,
+            avatar: grp.avatar,
+            isDirect: grp.isDirect,
+            createdBy: supabaseUserId,
+            memberIds,
           })
+          const retry = await dbSendMessage(groupId, msg, supabaseUserId)
+          if (retry.ok) return
+          notify(`Could not send message: ${retry.error || 'please try again'}`)
+          return
         }
-      })
+        notify(`Could not send message: ${first.error || 'please try again'}`)
+      })()
     }
   }
 

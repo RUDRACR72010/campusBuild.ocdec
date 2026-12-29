@@ -665,6 +665,7 @@ export async function dbCreateConversation(params: {
 }): Promise<boolean> {
   if (!isSupabaseConfigured() || !loadToken()) return false
   try {
+    // 1. Ensure conversation row exists (ignore duplicate if already created)
     const convRes = await fetch(`${SUPABASE_URL}/rest/v1/conversations?on_conflict=id`, {
       method: 'POST',
       headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
@@ -679,21 +680,46 @@ export async function dbCreateConversation(params: {
         created_by: params.createdBy,
       }),
     })
-    if (!convRes.ok) return false
+    if (!convRes.ok) {
+      // If SELECT policy already shows it exists, continue adding members
+      const checkRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/conversations?id=eq.${encodeURIComponent(params.id)}&select=id&limit=1`,
+        { method: 'GET', headers: getHeaders() },
+      )
+      const existing = checkRes.ok ? ((await checkRes.json()) as { id: string }[]) : []
+      if (existing.length === 0) return false
+    }
 
-    const memRes = await fetch(`${SUPABASE_URL}/rest/v1/conversation_members?on_conflict=conversation_id,user_id`, {
-      method: 'POST',
-      headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
-      body: JSON.stringify(
-        params.memberIds.map((m) => ({
+    // 2. Insert current user FIRST so is_conversation_member() is true for subsequent member inserts
+    const selfMember = params.memberIds.find((m) => m.userId === params.createdBy)
+    if (selfMember) {
+      await fetch(`${SUPABASE_URL}/rest/v1/conversation_members?on_conflict=conversation_id,user_id`, {
+        method: 'POST',
+        headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
+        body: JSON.stringify({
+          conversation_id: params.id,
+          user_id: selfMember.userId,
+          role: selfMember.role,
+          is_admin: Boolean(selfMember.isAdmin),
+        }),
+      })
+    }
+
+    // 3. Insert remaining members individually so one failure never rolls back the creator
+    for (const m of params.memberIds) {
+      if (m.userId === params.createdBy) continue
+      await fetch(`${SUPABASE_URL}/rest/v1/conversation_members?on_conflict=conversation_id,user_id`, {
+        method: 'POST',
+        headers: getHeaders(undefined, 'resolution=ignore-duplicates,return=minimal'),
+        body: JSON.stringify({
           conversation_id: params.id,
           user_id: m.userId,
           role: m.role,
           is_admin: Boolean(m.isAdmin),
-        })),
-      ),
-    })
-    return memRes.ok
+        }),
+      })
+    }
+    return true
   } catch {
     return false
   }
@@ -726,8 +752,8 @@ export async function dbSendMessage(
   conversationId: string,
   msg: ChatMessage,
   senderId: string,
-): Promise<boolean> {
-  if (!isSupabaseConfigured() || !loadToken()) return false
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !loadToken()) return { ok: false, error: 'Not signed in' }
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/messages`, {
       method: 'POST',
@@ -748,9 +774,13 @@ export async function dbSendMessage(
         is_system: Boolean(msg.system),
       }),
     })
-    return res.ok
-  } catch {
-    return false
+    if (!res.ok) {
+      const errText = await res.text().catch(() => `HTTP ${res.status}`)
+      return { ok: false, error: errText || `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
   }
 }
 
