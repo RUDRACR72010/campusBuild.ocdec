@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { AccountResult } from '../signup-flow-web/useSignupFlow'
-import { encodeChatMedia, parseChatMedia, uploadCampusImage, uploadChatMedia } from '../lib/supabaseStorage'
+import { encodeChatMedia, encodeChatPoll, parseChatMedia, uploadCampusImage, uploadChatMedia, type ChatPollData } from '../lib/supabaseStorage'
 import { dbRemoveConversationMember, dbSetConversationMemberAdmin, dbUpdateConversationAvatar } from '../lib/supabaseDb'
 import { type ChatGroup, type ChatMember, type ChatMessage, type TeammateItem } from './data'
 import {
@@ -96,9 +96,172 @@ export function GroupChat({
 
   const activeGroup = groups.find((g) => g.id === activeGroupId) ?? groups[0]
 
+  // WhatsApp-style extras: Pin, Mute, Star, Voice Notes & Polls
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('cb_pinned_chats_v1') || '[]') as string[] } catch { return [] }
+  })
+  const [mutedIds, setMutedIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('cb_muted_chats_v1') || '[]') as string[] } catch { return [] }
+  })
+  const [starredIds, setStarredIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('cb_starred_msgs_v1') || '[]') as string[] } catch { return [] }
+  })
+  const [isRecording, setIsRecording] = useState(false)
+  const [recordSecs, setRecordSecs] = useState(0)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const timerRef = useRef<number | null>(null)
+
+  const [showPollModal, setShowPollModal] = useState(false)
+  const [pollQuestion, setPollQuestion] = useState('')
+  const [pollOptions, setPollOptions] = useState<string[]>(['', ''])
+
+  const togglePinChat = (id: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]
+      try { localStorage.setItem('cb_pinned_chats_v1', JSON.stringify(next)) } catch { /* ignore */ }
+      onNotify(next.includes(id) ? 'Chat pinned 📌' : 'Chat unpinned')
+      return next
+    })
+  }
+
+  const toggleMuteChat = (id: string) => {
+    setMutedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      try { localStorage.setItem('cb_muted_chats_v1', JSON.stringify(next)) } catch { /* ignore */ }
+      onNotify(next.includes(id) ? 'Chat muted 🔇' : 'Chat unmuted 🔔')
+      return next
+    })
+  }
+
+  const toggleStarMsg = (id: string) => {
+    setStarredIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      try { localStorage.setItem('cb_starred_msgs_v1', JSON.stringify(next)) } catch { /* ignore */ }
+      onNotify(next.includes(id) ? 'Message starred ⭐' : 'Star removed')
+      return next
+    })
+  }
+
+  const copyMessageText = (text: string) => {
+    const media = parseChatMedia(text)
+    const toCopy = media ? (media.kind === 'poll' ? media.poll.question : media.kind === 'file' ? media.url : media.url) : text
+    void navigator.clipboard?.writeText(toCopy).then(() => onNotify('Copied to clipboard!'))
+  }
+
+  const startVoiceRecord = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      onNotify('Voice recording is not supported in this browser.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const rec = new MediaRecorder(stream)
+      chunksRef.current = []
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop())
+      }
+      rec.start()
+      recorderRef.current = rec
+      setIsRecording(true)
+      setRecordSecs(0)
+      timerRef.current = window.setInterval(() => setRecordSecs((s) => s + 1), 1000)
+    } catch {
+      onNotify('Microphone permission denied.')
+    }
+  }
+
+  const cancelVoiceRecord = () => {
+    if (timerRef.current) window.clearInterval(timerRef.current)
+    timerRef.current = null
+    recorderRef.current?.stop()
+    recorderRef.current = null
+    chunksRef.current = []
+    setIsRecording(false)
+    setRecordSecs(0)
+  }
+
+  const sendVoiceRecord = () => {
+    const rec = recorderRef.current
+    if (!rec) return
+    if (timerRef.current) window.clearInterval(timerRef.current)
+    timerRef.current = null
+    rec.onstop = async () => {
+      rec.stream.getTracks().forEach((t) => t.stop())
+      const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
+      chunksRef.current = []
+      setIsRecording(false)
+      setRecordSecs(0)
+      if (blob.size < 200) return
+      const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type || 'audio/webm' })
+      setUploadingMedia(true)
+      const { url, error } = await uploadChatMedia(file, userId)
+      setUploadingMedia(false)
+      if (error || !url) {
+        onNotify(error || 'Could not upload voice message')
+        return
+      }
+      send(encodeChatMedia('audio', url))
+    }
+    rec.stop()
+    recorderRef.current = null
+  }
+
+  const createPoll = () => {
+    const q = pollQuestion.trim()
+    const opts = pollOptions.map((o) => o.trim()).filter(Boolean)
+    if (!q || opts.length < 2) {
+      onNotify('Enter a question and at least 2 options.')
+      return
+    }
+    const poll: ChatPollData = {
+      question: q,
+      options: opts.map((text) => ({ text, votes: [] })),
+    }
+    send(encodeChatPoll(poll))
+    setPollQuestion('')
+    setPollOptions(['', ''])
+    setShowPollModal(false)
+  }
+
+  const voteOnPoll = (msgId: string, optionIdx: number) => {
+    if (!activeGroup) return
+    const targetMsg = activeGroup.messages.find((m) => m.id === msgId)
+    if (!targetMsg) return
+    const parsed = parseChatMedia(targetMsg.text)
+    if (!parsed || parsed.kind !== 'poll') return
+    const me = user.name
+    const nextPoll: ChatPollData = {
+      question: parsed.poll.question,
+      options: parsed.poll.options.map((opt, idx) => {
+        const has = opt.votes.includes(me)
+        if (idx === optionIdx) {
+          return { ...opt, votes: has ? opt.votes.filter((v) => v !== me) : [...opt.votes, me] }
+        }
+        return opt
+      }),
+    }
+    const nextText = encodeChatPoll(nextPoll)
+    onUpdateGroup(activeGroup.id, (g) => ({
+      ...g,
+      messages: g.messages.map((m) => (m.id === msgId ? { ...m, text: nextText } : m)),
+    }))
+    onPersistMessagePatch?.(msgId, { text: nextText })
+  }
+
+  const clearActiveChat = () => {
+    if (!activeGroup) return
+    if (!window.confirm(`Clear all messages in "${activeGroup.name}" on your screen?`)) return
+    onUpdateGroup(activeGroup.id, (g) => ({ ...g, messages: [] }))
+    onNotify('Chat cleared')
+  }
+
   const filteredGroups = useMemo(() => {
     const q = filter.trim().toLowerCase()
-    return groups.filter((g) => {
+    const list = groups.filter((g) => {
       if (chatTab === 'unread' && g.unread === 0) return false
       if (chatTab === 'groups' && g.isDirect) return false
       if (chatTab === 'direct' && !g.isDirect) return false
@@ -109,7 +272,12 @@ export function GroupChat({
         g.members.some((m) => m.name.toLowerCase().includes(q))
       )
     })
-  }, [groups, filter, chatTab])
+    return [...list].sort((a, b) => {
+      const pa = pinnedIds.includes(a.id) ? 1 : 0
+      const pb = pinnedIds.includes(b.id) ? 1 : 0
+      return pb - pa
+    })
+  }, [groups, filter, chatTab, pinnedIds])
 
   const visibleMessages = useMemo(() => {
     if (!activeGroup) return []
@@ -469,8 +637,10 @@ export function GroupChat({
                 )}
                 <div className="min-w-0 flex-1 text-left">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--cb-ink)' }}>
-                      {g.name}
+                    <span className="truncate text-[13.5px] font-semibold flex items-center gap-1" style={{ color: 'var(--cb-ink)' }}>
+                      {pinnedIds.includes(g.id) && <span className="text-[11px]" title="Pinned">📌</span>}
+                      <span className="truncate">{g.name}</span>
+                      {mutedIds.includes(g.id) && <span className="text-[10.5px] opacity-70" title="Muted">🔇</span>}
                     </span>
                     <span className="text-[11px] shrink-0" style={{ color: g.unread ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}>
                       {last?.time ?? ''}
@@ -481,7 +651,21 @@ export function GroupChat({
                       {last
                         ? last.system
                           ? last.text
-                          : `${last.isMe ? 'You: ' : g.isDirect ? '' : `${last.senderName.split(' ')[0]}: `}${last.text}`
+                          : (() => {
+                              const lm = parseChatMedia(last.text)
+                              const body = lm
+                                ? lm.kind === 'image'
+                                  ? '📷 Photo'
+                                  : lm.kind === 'video'
+                                    ? '🎥 Video'
+                                    : lm.kind === 'audio'
+                                      ? '🎤 Voice message'
+                                      : lm.kind === 'poll'
+                                        ? `📊 ${lm.poll.question}`
+                                        : `📄 ${lm.fileName}`
+                                : last.text
+                              return `${last.isMe ? 'You: ' : g.isDirect ? '' : `${last.senderName.split(' ')[0]}: `}${body}`
+                            })()
                         : 'No messages yet'}
                     </span>
                     {g.unread > 0 && (
@@ -624,6 +808,22 @@ export function GroupChat({
                         <button
                           type="button"
                           className="cb-msg-act-btn"
+                          onClick={() => toggleStarMsg(m.id)}
+                          title={starredIds.includes(m.id) ? 'Unstar' : 'Star'}
+                        >
+                          {starredIds.includes(m.id) ? '★' : '☆'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cb-msg-act-btn"
+                          onClick={() => copyMessageText(m.text)}
+                          title="Copy"
+                        >
+                          📋
+                        </button>
+                        <button
+                          type="button"
+                          className="cb-msg-act-btn"
                           onClick={() => {
                             setReplyingTo(m)
                             inputRef.current?.focus()
@@ -661,6 +861,8 @@ export function GroupChat({
                               if (!rm) return m.replyTo.text
                               if (rm.kind === 'video') return '🎥 Video'
                               if (rm.kind === 'image') return '📷 Photo'
+                              if (rm.kind === 'audio') return '🎤 Voice message'
+                              if (rm.kind === 'poll') return `📊 ${rm.poll.question}`
                               return `📄 ${rm.fileName}`
                             })()}
                           </div>
@@ -679,6 +881,7 @@ export function GroupChat({
                               <span
                                 className={`inline-flex items-center gap-0.5 text-[11px] leading-none whitespace-nowrap shrink-0 pb-[2px] ${m.isMe ? 'text-[#4fae4e]' : 'text-slate-400'}`}
                               >
+                                {starredIds.includes(m.id) && <span className="text-amber-500">★</span>}
                                 <span>{m.time}</span>
                                 {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#4fae4e' : '#86c586'} />}
                               </span>
@@ -701,6 +904,43 @@ export function GroupChat({
                                 playsInline
                                 className="max-h-[260px] max-w-[240px] sm:max-w-[280px] rounded-xl bg-black"
                               />
+                            ) : media.kind === 'audio' ? (
+                              <div className="min-w-[210px] py-1">
+                                <audio src={media.url} controls className="w-full h-9" />
+                              </div>
+                            ) : media.kind === 'poll' ? (
+                              <div className="min-w-[220px] max-w-[300px] space-y-2 py-0.5">
+                                <div className="text-[14px] font-bold leading-snug">
+                                  📊 {media.poll.question}
+                                </div>
+                                {(() => {
+                                  const totalVotes = media.poll.options.reduce((acc, o) => acc + o.votes.length, 0)
+                                  return media.poll.options.map((opt, idx) => {
+                                    const pct = totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0
+                                    const voted = opt.votes.includes(user.name)
+                                    return (
+                                      <button
+                                        key={`${idx}-${opt.text}`}
+                                        type="button"
+                                        onClick={() => voteOnPoll(m.id, idx)}
+                                        className="relative w-full overflow-hidden rounded-xl border border-black/10 bg-white/70 px-3 py-2 text-left text-[12.5px] font-semibold cursor-pointer hover:bg-white transition"
+                                      >
+                                        <span
+                                          className="absolute inset-y-0 left-0 transition-all duration-300"
+                                          style={{
+                                            width: `${pct}%`,
+                                            background: voted ? 'rgba(37,99,235,0.22)' : 'rgba(15,23,42,0.08)',
+                                          }}
+                                        />
+                                        <span className="relative z-10 flex items-center justify-between gap-2">
+                                          <span className="truncate">{voted ? '✓ ' : ''}{opt.text}</span>
+                                          <span className="text-[11px] font-bold opacity-75 shrink-0">{pct}%</span>
+                                        </span>
+                                      </button>
+                                    )
+                                  })
+                                })()}
+                              </div>
                             ) : (
                               <a
                                 href={media.url}
@@ -725,7 +965,7 @@ export function GroupChat({
                               </a>
                             )}
                             <div className="flex flex-wrap items-end justify-end gap-x-2.5 gap-y-0.5">
-                              {media.caption && (
+                              {media.kind !== 'poll' && media.caption && (
                                 <span className="flex-1 text-[14.5px] leading-[1.42] whitespace-pre-wrap">
                                   {media.caption}
                                 </span>
@@ -733,6 +973,7 @@ export function GroupChat({
                               <span
                                 className={`inline-flex items-center gap-0.5 text-[11px] leading-none whitespace-nowrap shrink-0 pb-[2px] ${m.isMe ? 'text-[#4fae4e]' : 'text-slate-400'}`}
                               >
+                                {starredIds.includes(m.id) && <span className="text-amber-500">★</span>}
                                 <span>{m.time}</span>
                                 {m.isMe && !m.deleted && <DoubleCheckIcon size={13} color={m.read ? '#4fae4e' : '#86c586'} />}
                               </span>
@@ -845,31 +1086,78 @@ export function GroupChat({
                 }}
               />
             </label>
+            <button
+              type="button"
+              className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0 text-[16px]"
+              onClick={() => setShowPollModal(true)}
+              title="Create poll"
+            >
+              📊
+            </button>
             {uploadingMedia && (
               <span className="text-[11px] font-semibold text-[#2563EB] shrink-0">
                 Uploading…
               </span>
             )}
 
-            <input
-              ref={inputRef}
-              className="cb-input"
-              style={{ borderRadius: 999, height: 42, padding: '0 16px' }}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && send()}
-              placeholder={`Message ${activeGroup.name}…`}
-            />
+            {isRecording ? (
+              <div className="flex flex-1 items-center justify-between gap-3 rounded-full bg-red-50 border border-red-200 px-4 h-[42px]">
+                <span className="flex items-center gap-2 text-[13px] font-semibold text-red-600">
+                  <span className="size-2.5 rounded-full bg-red-500 animate-pulse" />
+                  Recording {Math.floor(recordSecs / 60)}:{String(recordSecs % 60).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  onClick={cancelVoiceRecord}
+                  className="text-[12px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <input
+                ref={inputRef}
+                className="cb-input"
+                style={{ borderRadius: 999, height: 42, padding: '0 16px' }}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && send()}
+                placeholder={`Message ${activeGroup.name}…`}
+              />
+            )}
 
-            <button
-              type="button"
-              className="cb-btn-primary shrink-0"
-              style={{ width: 42, height: 42, padding: 0, borderRadius: '50%' }}
-              onClick={() => send()}
-              aria-label="Send message"
-            >
-              <SendIcon size={17} />
-            </button>
+            {isRecording ? (
+              <button
+                type="button"
+                className="cb-btn-primary shrink-0"
+                style={{ width: 42, height: 42, padding: 0, borderRadius: '50%', background: '#16a34a' }}
+                onClick={sendVoiceRecord}
+                aria-label="Send voice message"
+              >
+                <SendIcon size={17} />
+              </button>
+            ) : draft.trim() ? (
+              <button
+                type="button"
+                className="cb-btn-primary shrink-0"
+                style={{ width: 42, height: 42, padding: 0, borderRadius: '50%' }}
+                onClick={() => send()}
+                aria-label="Send message"
+              >
+                <SendIcon size={17} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="cb-btn-primary shrink-0 text-[17px]"
+                style={{ width: 42, height: 42, padding: 0, borderRadius: '50%' }}
+                onClick={() => void startVoiceRecord()}
+                aria-label="Record voice message"
+                title="Record voice message"
+              >
+                🎤
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -925,6 +1213,37 @@ export function GroupChat({
                 <p className="mt-2 text-[12px] leading-relaxed" style={{ color: 'var(--cb-ink-2)' }}>
                   {activeGroup.description}
                 </p>
+              )}
+              <div className="mt-3 grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => togglePinChat(activeGroup.id)}
+                  className="rounded-xl border py-1.5 text-[11px] font-semibold cursor-pointer hover:bg-slate-50"
+                  style={{ borderColor: 'var(--cb-line)' }}
+                >
+                  {pinnedIds.includes(activeGroup.id) ? 'Unpin' : '📌 Pin'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleMuteChat(activeGroup.id)}
+                  className="rounded-xl border py-1.5 text-[11px] font-semibold cursor-pointer hover:bg-slate-50"
+                  style={{ borderColor: 'var(--cb-line)' }}
+                >
+                  {mutedIds.includes(activeGroup.id) ? 'Unmute' : '🔇 Mute'}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearActiveChat}
+                  className="rounded-xl border py-1.5 text-[11px] font-semibold text-red-600 cursor-pointer hover:bg-red-50"
+                  style={{ borderColor: 'var(--cb-line)' }}
+                >
+                  Clear
+                </button>
+              </div>
+              {starredIds.filter((id) => activeGroup.messages.some((m) => m.id === id)).length > 0 && (
+                <div className="mt-2.5 text-[11px] font-semibold text-amber-600">
+                  ★ {starredIds.filter((id) => activeGroup.messages.some((m) => m.id === id)).length} starred message(s)
+                </div>
               )}
             </div>
 
@@ -1250,6 +1569,71 @@ export function GroupChat({
                 </button>
                 <button type="button" className="cb-btn-primary" onClick={createGroup}>
                   Create Group
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Create Live Poll */}
+      <AnimatePresence>
+        {showPollModal && (
+          <motion.div className="cb-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowPollModal(false)}>
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 420 }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="su-display text-[18px] font-bold">📊 Create Poll</h3>
+                <button type="button" className="cursor-pointer text-slate-400" onClick={() => setShowPollModal(false)}>
+                  <XIcon size={18} />
+                </button>
+              </div>
+              <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                Question
+              </label>
+              <input
+                className="cb-input"
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="e.g., Meeting time tonight?"
+              />
+              <label className="block text-[12px] font-semibold mt-4 mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                Options
+              </label>
+              <div className="space-y-2">
+                {pollOptions.map((opt, idx) => (
+                  <input
+                    key={idx}
+                    className="cb-input"
+                    value={opt}
+                    onChange={(e) =>
+                      setPollOptions((prev) => prev.map((x, i) => (i === idx ? e.target.value : x)))
+                    }
+                    placeholder={`Option ${idx + 1}`}
+                  />
+                ))}
+              </div>
+              {pollOptions.length < 4 && (
+                <button
+                  type="button"
+                  className="mt-2.5 text-[12px] font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                  onClick={() => setPollOptions((prev) => [...prev, ''])}
+                >
+                  + Add option
+                </button>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" className="cb-btn-ghost" onClick={() => setShowPollModal(false)}>
+                  Cancel
+                </button>
+                <button type="button" className="cb-btn-primary" onClick={createPoll}>
+                  Send Poll
                 </button>
               </div>
             </motion.div>

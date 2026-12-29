@@ -55,10 +55,19 @@ const MAX_CHAT_FILE_BYTES = 20 * 1024 * 1024 // 20 MB
 export const CHAT_IMG_PREFIX = '__CB_IMG__:'
 export const CHAT_VID_PREFIX = '__CB_VID__:'
 export const CHAT_FILE_PREFIX = '__CB_FILE__:'
+export const CHAT_AUD_PREFIX = '__CB_AUD__:'
+export const CHAT_POLL_PREFIX = '__CB_POLL__:'
+
+export interface ChatPollData {
+  question: string
+  options: { text: string; votes: string[] }[]
+}
 
 export type ParsedChatMedia =
   | { kind: 'image'; url: string; caption: string }
   | { kind: 'video'; url: string; caption: string }
+  | { kind: 'audio'; url: string; caption: string }
+  | { kind: 'poll'; poll: ChatPollData }
   | { kind: 'file'; url: string; fileName: string; sizeLabel: string; caption: string }
 
 export function formatFileSize(bytes: number): string {
@@ -69,7 +78,7 @@ export function formatFileSize(bytes: number): string {
 }
 
 export function encodeChatMedia(
-  kind: 'image' | 'video' | 'file',
+  kind: 'image' | 'video' | 'audio' | 'file',
   url: string,
   caption = '',
   meta?: { fileName?: string; sizeLabel?: string },
@@ -81,8 +90,12 @@ export function encodeChatMedia(
     const header = `${CHAT_FILE_PREFIX}${url}|${safeName}|${safeSize}`
     return cleanCaption ? `${header}\n${cleanCaption}` : header
   }
-  const prefix = kind === 'video' ? CHAT_VID_PREFIX : CHAT_IMG_PREFIX
+  const prefix = kind === 'video' ? CHAT_VID_PREFIX : kind === 'audio' ? CHAT_AUD_PREFIX : CHAT_IMG_PREFIX
   return cleanCaption ? `${prefix}${url}\n${cleanCaption}` : `${prefix}${url}`
+}
+
+export function encodeChatPoll(poll: ChatPollData): string {
+  return `${CHAT_POLL_PREFIX}${JSON.stringify(poll)}`
 }
 
 export function parseChatMedia(text: string): ParsedChatMedia | null {
@@ -99,6 +112,24 @@ export function parseChatMedia(text: string): ParsedChatMedia | null {
     const url = nl >= 0 ? body.slice(0, nl).trim() : body.trim()
     const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
     return url ? { kind: 'video', url, caption } : null
+  }
+  if (text.startsWith(CHAT_AUD_PREFIX)) {
+    const body = text.slice(CHAT_AUD_PREFIX.length)
+    const nl = body.indexOf('\n')
+    const url = nl >= 0 ? body.slice(0, nl).trim() : body.trim()
+    const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
+    return url ? { kind: 'audio', url, caption } : null
+  }
+  if (text.startsWith(CHAT_POLL_PREFIX)) {
+    try {
+      const parsed = JSON.parse(text.slice(CHAT_POLL_PREFIX.length)) as ChatPollData
+      if (parsed && parsed.question && Array.isArray(parsed.options)) {
+        return { kind: 'poll', poll: parsed }
+      }
+    } catch {
+      return null
+    }
+    return null
   }
   if (text.startsWith(CHAT_FILE_PREFIX)) {
     const body = text.slice(CHAT_FILE_PREFIX.length)
@@ -119,7 +150,7 @@ export async function uploadChatMedia(
   userId: string | null,
 ): Promise<{
   url: string
-  kind: 'image' | 'video' | 'file'
+  kind: 'image' | 'video' | 'audio' | 'file'
   fileName: string
   sizeLabel: string
   mode: 'storage' | 'local'
@@ -127,7 +158,8 @@ export async function uploadChatMedia(
 }> {
   const isImage = file.type.startsWith('image/')
   const isVideo = file.type.startsWith('video/')
-  const kind: 'image' | 'video' | 'file' = isVideo ? 'video' : isImage ? 'image' : 'file'
+  const isAudio = file.type.startsWith('audio/')
+  const kind: 'image' | 'video' | 'audio' | 'file' = isVideo ? 'video' : isAudio ? 'audio' : isImage ? 'image' : 'file'
   const limit = isVideo ? MAX_CHAT_VIDEO_BYTES : isImage ? MAX_CHAT_IMAGE_BYTES : MAX_CHAT_FILE_BYTES
   const sizeLabel = formatFileSize(file.size)
 
