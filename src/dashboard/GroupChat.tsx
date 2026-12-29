@@ -145,14 +145,14 @@ export function GroupChat({
   const handleMediaPick = async (file: File | undefined) => {
     if (!file || !activeGroup) return
     setUploadingMedia(true)
-    const { url, kind, error } = await uploadChatMedia(file, userId)
+    const { url, kind, fileName, sizeLabel, error } = await uploadChatMedia(file, userId)
     setUploadingMedia(false)
     if (error || !url) {
-      onNotify(error || 'Could not upload media.')
+      onNotify(error || 'Could not upload attachment.')
       return
     }
     const caption = draft.trim()
-    send(encodeChatMedia(kind, url, caption))
+    send(encodeChatMedia(kind, url, caption, { fileName, sizeLabel }))
     setDraft('')
   }
 
@@ -612,11 +612,13 @@ export function GroupChat({
                         <div className="cb-reply-quote">
                           <div className="font-semibold opacity-90">{m.replyTo.senderName}</div>
                           <div className="truncate opacity-75">
-                            {parseChatMedia(m.replyTo.text)?.kind === 'video'
-                              ? '🎥 Video'
-                              : parseChatMedia(m.replyTo.text)?.kind === 'image'
-                                ? '📷 Photo'
-                                : m.replyTo.text}
+                            {(() => {
+                              const rm = parseChatMedia(m.replyTo.text)
+                              if (!rm) return m.replyTo.text
+                              if (rm.kind === 'video') return '🎥 Video'
+                              if (rm.kind === 'image') return '📷 Photo'
+                              return `📄 ${rm.fileName}`
+                            })()}
                           </div>
                         </div>
                       )}
@@ -640,13 +642,35 @@ export function GroupChat({
                                 className="max-h-[260px] max-w-[240px] sm:max-w-[280px] rounded-xl object-cover cursor-pointer hover:opacity-95 transition"
                                 onClick={() => setLightboxMedia({ kind: 'image', url: media.url })}
                               />
-                            ) : (
+                            ) : media.kind === 'video' ? (
                               <video
                                 src={media.url}
                                 controls
                                 playsInline
                                 className="max-h-[260px] max-w-[240px] sm:max-w-[280px] rounded-xl bg-black"
                               />
+                            ) : (
+                              <a
+                                href={media.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                download={media.fileName}
+                                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 min-w-[200px] max-w-[280px] transition ${
+                                  m.isMe
+                                    ? 'bg-white/15 text-white hover:bg-white/25'
+                                    : 'bg-slate-100 text-slate-900 hover:bg-slate-200'
+                                }`}
+                              >
+                                <span className="grid size-9 place-items-center rounded-lg bg-white/20 text-[18px] shrink-0">
+                                  📄
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[13px] font-semibold">{media.fileName}</div>
+                                  <div className={`text-[11px] ${m.isMe ? 'text-blue-100' : 'text-slate-500'}`}>
+                                    {media.sizeLabel ? `${media.sizeLabel} · ` : ''}Open / Download
+                                  </div>
+                                </div>
+                              </a>
                             )}
                             {media.caption && (
                               <div className="text-[13.5px] leading-snug whitespace-pre-wrap">
@@ -752,12 +776,12 @@ export function GroupChat({
             </button>
             <label
               className="grid size-9 place-items-center rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
-              title="Send photo or video"
+              title="Send photo, video, PDF, or file"
             >
               <LinkIcon size={18} />
               <input
                 type="file"
-                accept="image/*,video/*"
+                accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.zip"
                 className="hidden"
                 disabled={uploadingMedia}
                 onChange={(e) => {

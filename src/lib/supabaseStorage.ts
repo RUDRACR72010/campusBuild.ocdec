@@ -1,7 +1,6 @@
 /**
- * Supabase Storage helper for custom avatars and project cover images.
- * Uses the authenticated Supabase client when available; falls back cleanly
- * to a compact Data URL if the storage bucket hasn't been created yet.
+ * Supabase Storage helper for custom avatars, project cover images,
+ * and WhatsApp-style chat attachments (photos, videos, PDFs, documents, ZIPs).
  */
 import { getSupabaseClient } from './supabaseClient'
 
@@ -51,17 +50,42 @@ export async function uploadCampusImage(
 
 const MAX_CHAT_IMAGE_BYTES = 10 * 1024 * 1024 // 10 MB
 const MAX_CHAT_VIDEO_BYTES = 25 * 1024 * 1024 // 25 MB
+const MAX_CHAT_FILE_BYTES = 20 * 1024 * 1024 // 20 MB
 
 export const CHAT_IMG_PREFIX = '__CB_IMG__:'
 export const CHAT_VID_PREFIX = '__CB_VID__:'
+export const CHAT_FILE_PREFIX = '__CB_FILE__:'
 
-export function encodeChatMedia(kind: 'image' | 'video', url: string, caption = ''): string {
-  const prefix = kind === 'video' ? CHAT_VID_PREFIX : CHAT_IMG_PREFIX
+export type ParsedChatMedia =
+  | { kind: 'image'; url: string; caption: string }
+  | { kind: 'video'; url: string; caption: string }
+  | { kind: 'file'; url: string; fileName: string; sizeLabel: string; caption: string }
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function encodeChatMedia(
+  kind: 'image' | 'video' | 'file',
+  url: string,
+  caption = '',
+  meta?: { fileName?: string; sizeLabel?: string },
+): string {
   const cleanCaption = caption.trim()
+  if (kind === 'file') {
+    const safeName = (meta?.fileName || 'Attachment').replace(/[|\n]/g, ' ')
+    const safeSize = (meta?.sizeLabel || '').replace(/[|\n]/g, '')
+    const header = `${CHAT_FILE_PREFIX}${url}|${safeName}|${safeSize}`
+    return cleanCaption ? `${header}\n${cleanCaption}` : header
+  }
+  const prefix = kind === 'video' ? CHAT_VID_PREFIX : CHAT_IMG_PREFIX
   return cleanCaption ? `${prefix}${url}\n${cleanCaption}` : `${prefix}${url}`
 }
 
-export function parseChatMedia(text: string): { kind: 'image' | 'video'; url: string; caption: string } | null {
+export function parseChatMedia(text: string): ParsedChatMedia | null {
   if (text.startsWith(CHAT_IMG_PREFIX)) {
     const body = text.slice(CHAT_IMG_PREFIX.length)
     const nl = body.indexOf('\n')
@@ -76,55 +100,79 @@ export function parseChatMedia(text: string): { kind: 'image' | 'video'; url: st
     const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
     return url ? { kind: 'video', url, caption } : null
   }
+  if (text.startsWith(CHAT_FILE_PREFIX)) {
+    const body = text.slice(CHAT_FILE_PREFIX.length)
+    const nl = body.indexOf('\n')
+    const header = nl >= 0 ? body.slice(0, nl) : body
+    const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
+    const [url = '', fileName = 'Attachment', sizeLabel = ''] = header.split('|')
+    return url.trim()
+      ? { kind: 'file', url: url.trim(), fileName: fileName.trim() || 'Attachment', sizeLabel: sizeLabel.trim(), caption }
+      : null
+  }
   return null
 }
 
-/** Uploads a photo or video for Group Chat / Direct Message (WhatsApp-style). */
+/** Uploads a photo, video, PDF, document, or ZIP for Group Chat / Direct Message. */
 export async function uploadChatMedia(
   file: File,
   userId: string | null,
-): Promise<{ url: string; kind: 'image' | 'video'; mode: 'storage' | 'local'; error?: string }> {
+): Promise<{
+  url: string
+  kind: 'image' | 'video' | 'file'
+  fileName: string
+  sizeLabel: string
+  mode: 'storage' | 'local'
+  error?: string
+}> {
   const isImage = file.type.startsWith('image/')
   const isVideo = file.type.startsWith('video/')
-  if (!isImage && !isVideo) {
-    return { url: '', kind: 'image', mode: 'local', error: 'Please select a photo (PNG/JPG/WebP/GIF) or video (MP4/WebM/MOV).' }
-  }
-  const kind: 'image' | 'video' = isVideo ? 'video' : 'image'
-  const limit = isVideo ? MAX_CHAT_VIDEO_BYTES : MAX_CHAT_IMAGE_BYTES
+  const kind: 'image' | 'video' | 'file' = isVideo ? 'video' : isImage ? 'image' : 'file'
+  const limit = isVideo ? MAX_CHAT_VIDEO_BYTES : isImage ? MAX_CHAT_IMAGE_BYTES : MAX_CHAT_FILE_BYTES
+  const sizeLabel = formatFileSize(file.size)
+
   if (file.size > limit) {
     return {
       url: '',
       kind,
+      fileName: file.name,
+      sizeLabel,
       mode: 'local',
-      error: isVideo ? 'Video must be smaller than 25 MB.' : 'Image must be smaller than 10 MB.',
+      error: isVideo
+        ? 'Video must be smaller than 25 MB.'
+        : isImage
+          ? 'Image must be smaller than 10 MB.'
+          : 'File must be smaller than 20 MB.',
     }
   }
 
   const sb = getSupabaseClient()
   if (sb && userId) {
-    const ext = file.name.split('.').pop()?.replace(/[^a-z0-9]/gi, '').toLowerCase() || (isVideo ? 'mp4' : 'jpg')
+    const ext = file.name.split('.').pop()?.replace(/[^a-z0-9]/gi, '').toLowerCase() || (isVideo ? 'mp4' : isImage ? 'jpg' : 'bin')
     const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`
     const { error } = await sb.storage.from('chat-media').upload(path, file, {
       cacheControl: '3600',
       upsert: false,
-      contentType: file.type,
+      contentType: file.type || 'application/octet-stream',
     })
     if (!error) {
       const { data } = sb.storage.from('chat-media').getPublicUrl(path)
       if (data?.publicUrl) {
-        return { url: data.publicUrl, kind, mode: 'storage' }
+        return { url: data.publicUrl, kind, fileName: file.name, sizeLabel, mode: 'storage' }
       }
     }
   }
 
-  if (isVideo && file.size > 4 * 1024 * 1024) {
+  if (file.size > 4 * 1024 * 1024) {
     return {
       url: '',
       kind,
+      fileName: file.name,
+      sizeLabel,
       mode: 'local',
-      error: 'Run supabase/chat-media.sql in Supabase to send videos larger than 4 MB.',
+      error: 'File too large for local fallback (max 4 MB). Run supabase/chat-media.sql to allow up to 20 MB.',
     }
   }
   const dataUrl = await fileToDataUrl(file)
-  return { url: dataUrl, kind, mode: 'local' }
+  return { url: dataUrl, kind, fileName: file.name, sizeLabel, mode: 'local' }
 }

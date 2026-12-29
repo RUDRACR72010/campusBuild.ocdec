@@ -288,11 +288,43 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   }, [])
 
   const myProjectIdsRef = useRef<string[]>([])
+  const groupsRef = useRef<ChatGroup[]>([])
+  const seenFriendReqIdsRef = useRef<Set<string>>(new Set())
+  const seenJoinReqIdsRef = useRef<Set<string>>(new Set())
+  const hasHydratedRefs = useRef(false)
+
   useEffect(() => {
     myProjectIdsRef.current = projects.filter((p) => p.isMine).map((p) => p.id)
   }, [projects])
 
-  // Subscribe to Supabase Realtime for live messages, new projects & join requests
+  useEffect(() => {
+    groupsRef.current = groups
+  }, [groups])
+
+  // Track initial IDs so pop-up toasts only fire for NEW incoming requests after load
+  useEffect(() => {
+    if (!hydrating && !hasHydratedRefs.current) {
+      hasHydratedRefs.current = true
+      seenFriendReqIdsRef.current = new Set(incomingFriends.map((f) => f.id))
+      seenJoinReqIdsRef.current = new Set(incomingRequests.map((r) => r.id))
+      return
+    }
+    if (!hasHydratedRefs.current) return
+    for (const f of incomingFriends) {
+      if (!seenFriendReqIdsRef.current.has(f.id)) {
+        seenFriendReqIdsRef.current.add(f.id)
+        notify(`👋 ${f.name} sent you a friend request!`)
+      }
+    }
+    for (const r of incomingRequests) {
+      if (r.status === 'pending' && !seenJoinReqIdsRef.current.has(r.id)) {
+        seenJoinReqIdsRef.current.add(r.id)
+        notify(`🚀 ${r.applicantName} requested to join your project!`)
+      }
+    }
+  }, [hydrating, incomingFriends, incomingRequests])
+
+  // Subscribe to Supabase Realtime for live messages, new projects, DMs & friend/join requests
   useEffect(() => {
     if (!isLiveDb || !supabaseUserId) return
     const sb = getSupabaseClient()
@@ -306,6 +338,21 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       })
     }
 
+    const refreshFriends = () => {
+      void dbFetchFriendData(supabaseUserId).then((friendData) => {
+        if (!friendData) return
+        setIncomingFriends(friendData.incoming)
+        setInvitedIds(friendData.sentPendingIds)
+        setFriendIds(friendData.friendIds)
+      })
+    }
+
+    const refreshConvs = () => {
+      void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
+        if (convs !== null) setGroups(convs)
+      })
+    }
+
     const channel = sb
       .channel(`campusbuild-live-${supabaseUserId}`)
       .on(
@@ -315,11 +362,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           const row = payload.new as MessageRow
           if (!row?.id || !row.conversation_id) return
           const msg = rowToChatMessage(row, supabaseUserId)
-          let foundGroup = false
-          setGroups((prev) => {
-            foundGroup = prev.some((g) => g.id === row.conversation_id)
-            if (!foundGroup) return prev
-            return prev.map((g) => {
+          const existsInGroups = groupsRef.current.some((g) => g.id === row.conversation_id)
+          if (!existsInGroups) {
+            refreshConvs()
+            if (!msg.isMe && !msg.system) notify(`💬 New message from ${msg.senderName}`)
+            return
+          }
+          setGroups((prev) =>
+            prev.map((g) => {
               if (g.id !== row.conversation_id) return g
               if (g.messages.some((m) => m.id === msg.id)) return g
               return {
@@ -327,13 +377,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                 unread: tab === 'messages' && activeGroupId === g.id ? 0 : g.unread + (msg.isMe ? 0 : 1),
                 messages: [...g.messages, msg],
               }
-            })
-          })
-          // If a brand new conversation just received a message, pull conversations so it appears live
-          if (!foundGroup) {
-            void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
-              if (convs !== null) setGroups(convs)
-            })
+            }),
+          )
+          if (!msg.isMe && !msg.system && (tab !== 'messages' || activeGroupId !== row.conversation_id)) {
+            notify(`💬 New message from ${msg.senderName}`)
           }
         },
       )
@@ -363,9 +410,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             setRequestedIds(myReqs.filter((r) => r.status === 'pending').map((r) => r.projectId))
             setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
           })
-          void dbFetchConversations(supabaseUserId, PROJECT_COVERS).then((convs) => {
-            if (convs !== null) setGroups(convs)
-          })
+          refreshConvs()
         },
       )
       .on(
@@ -380,18 +425,30 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'team_invites' },
-        () => {
-          void dbFetchFriendData(supabaseUserId).then((friendData) => {
-            if (!friendData) return
-            setIncomingFriends(friendData.incoming)
-            setInvitedIds(friendData.sentPendingIds)
-            setFriendIds(friendData.friendIds)
-          })
-        },
+        refreshFriends,
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'conversations' },
+        refreshConvs,
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'conversation_members' },
+        refreshConvs,
       )
       .subscribe()
 
+    // Lightweight 5s safety sync while tab is visible (guarantees live friend pop-ups & DMs!)
+    const poll = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      refreshFriends()
+      refreshIncoming()
+      refreshConvs()
+    }, 5000)
+
     return () => {
+      window.clearInterval(poll)
       void sb.removeChannel(channel)
     }
   }, [isLiveDb, supabaseUserId, tab, activeGroupId])
