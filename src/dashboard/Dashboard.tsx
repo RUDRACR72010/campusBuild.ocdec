@@ -38,6 +38,8 @@ import { uploadCampusImage } from '../lib/supabaseStorage'
 import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type ProjectItem, type TeammateItem } from './data'
 import { GroupChat } from './GroupChat'
 import { TeamWorkspace } from './TeamWorkspace'
+import { AdminPanel } from './AdminPanel'
+import { isAdminEmail } from '../lib/supabaseAdmin'
 import {
   BellIcon,
   CameraIcon,
@@ -924,6 +926,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     teams: ['My Teams', 'Manage your posted project ideas and pending join requests.'],
     messages: ['Group Chats', 'Collaborate in real time with your cross-college project teams.'],
     profile: ['Your Profile', 'Keep your college and skills up to date for better team matches.'],
+    admin: ['Admin Panel', 'Monitor students, projects, requests, chats, and workspace activity across CampusBuild.'],
   }
 
   return (
@@ -1138,6 +1141,18 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   >
                     <UserIcon size={15} /> Profile Settings
                   </button>
+                  {isAdminEmail(user.email) && (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-semibold text-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                      onClick={() => {
+                        setTab('admin')
+                        setShowProfileMenu(false)
+                      }}
+                    >
+                      <LayersIcon size={15} /> Admin Panel
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium text-red-600 hover:bg-red-50 cursor-pointer"
@@ -1728,6 +1743,26 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       </div>
                     )}
                   </section>
+                </motion.div>
+              )}
+
+              {tab === 'admin' && isAdminEmail(user.email) && (
+                <motion.div
+                  key="admin"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <AdminPanel
+                    onNotify={notify}
+                    onProjectsChanged={() => {
+                      if (!isLiveDb) return
+                      void dbFetchProjects(supabaseUserId, PROJECT_COVERS).then((list) => {
+                        if (list) setProjects(list)
+                      })
+                    }}
+                  />
                 </motion.div>
               )}
 
