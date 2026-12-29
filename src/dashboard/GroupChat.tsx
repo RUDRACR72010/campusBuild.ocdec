@@ -390,6 +390,47 @@ export function GroupChat({
     onNotify('Chat cleared')
   }
 
+  // Close floating popups (Emoji / Attach Menu) on any outside click or Escape key
+  useEffect(() => {
+    if (!showEmoji && !showAttachMenu) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target?.closest('[data-chat-popup]')) {
+        setShowEmoji(false)
+        setShowAttachMenu(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowEmoji(false)
+        setShowAttachMenu(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [showEmoji, showAttachMenu])
+
+  // Close open modals on Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (lightboxMedia) setLightboxMedia(null)
+      if (pendingMedia) cancelPendingMedia()
+      if (forwardingMsg) setForwardingMsg(null)
+      if (showPollModal) setShowPollModal(false)
+      if (showContactShare) setShowContactShare(false)
+      if (showNewGroup) setShowNewGroup(false)
+      if (showAddPeople) setShowAddPeople(false)
+      if (showAddMember) setShowAddMember(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [lightboxMedia, pendingMedia, forwardingMsg, showPollModal, showContactShare, showNewGroup, showAddPeople, showAddMember])
+
   const filteredGroups = useMemo(() => {
     const q = filter.trim().toLowerCase()
     const list = groups.filter((g) => {
@@ -1194,7 +1235,7 @@ export function GroupChat({
             )}
           </AnimatePresence>
 
-          <div className="relative cb-chat-inputbar">
+          <div className="relative cb-chat-inputbar" data-chat-popup>
             {/* Hidden file inputs triggered by WhatsApp Attach Menu */}
             <input ref={docInputRef} type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.zip" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; stageAttachment(f) }} />
             <input ref={mediaInputRef} type="file" accept="image/*,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; stageAttachment(f) }} />

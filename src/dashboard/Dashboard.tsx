@@ -598,6 +598,31 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000)
   }
 
+  // Global rule: close any dropdown/popup on outside click, and close modals/popups on Escape
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target?.closest('[data-nav-popup]')) {
+        setShowNotifMenu(false)
+        setShowProfileMenu(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setShowNotifMenu(false)
+      setShowProfileMenu(false)
+      setSelectedProject(null)
+      setWorkspaceProject(null)
+      setShowPostModal(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
+
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase()
     return projects.filter((p) => {
@@ -1256,7 +1281,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
           </button>
 
           {/* Live Notifications Bell */}
-          <div className="relative">
+          <div className="relative" data-nav-popup>
             <button
               type="button"
               className="grid size-9 place-items-center rounded-full border bg-white cursor-pointer hover:bg-slate-50 transition relative"
@@ -1343,7 +1368,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             </AnimatePresence>
           </div>
 
-          <div className="relative">
+          <div className="relative" data-nav-popup>
             <button
               type="button"
               className="cb-profile-pill"
