@@ -735,11 +735,18 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   }, [])
 
   const normalizeCollege = (value?: string | null) => (value || '').trim().toLowerCase()
+  const isRealCollegeName = (value?: string | null) => {
+    const n = normalizeCollege(value)
+    return Boolean(n && n !== 'your college' && n !== 'college not set' && n !== 'not set')
+  }
+  const displayCollege = (value?: string | null) =>
+    isRealCollegeName(value) ? (value || '').trim() : 'College not set'
+
   const myCollegeNorm = normalizeCollege(editCollege || user.college)
-  const hasRealCollege = Boolean(myCollegeNorm && myCollegeNorm !== 'your college')
+  const hasRealCollege = isRealCollegeName(editCollege || user.college)
 
   const isSameCollege = (college?: string | null) => {
-    if (!hasRealCollege) return false
+    if (!hasRealCollege || !isRealCollegeName(college)) return false
     return normalizeCollege(college) === myCollegeNorm
   }
 
@@ -748,12 +755,12 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     for (const p of projects) {
       const clean = p.college.trim()
       const key = normalizeCollege(clean)
-      if (clean && key !== 'your college' && !map.has(key)) map.set(key, clean)
+      if (isRealCollegeName(clean) && !map.has(key)) map.set(key, clean)
     }
     for (const t of contacts) {
       const clean = t.college.trim()
       const key = normalizeCollege(clean)
-      if (clean && key !== 'your college' && !map.has(key)) map.set(key, clean)
+      if (isRealCollegeName(clean) && !map.has(key)) map.set(key, clean)
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
   }, [projects, contacts])
@@ -763,10 +770,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     return projects.filter((p) => {
       const matchSkill = skillFilter === 'All' || p.lookingFor.includes(skillFilter)
       const matchCollegeName = selectedCollege === 'All' || normalizeCollege(p.college) === normalizeCollege(selectedCollege)
+      const itemHasCollege = isRealCollegeName(p.college)
       const same = isSameCollege(p.college)
       const matchScope =
         collegeScope === 'all' ||
-        (collegeScope === 'my_college' ? same : !same)
+        (collegeScope === 'my_college'
+          ? hasRealCollege && same
+          : hasRealCollege && itemHasCollege && !same)
       const matchQuery =
         !q ||
         p.title.toLowerCase().includes(q) ||
@@ -782,10 +792,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     return contacts.filter((t) => {
       const matchSkill = skillFilter === 'All' || t.skills.includes(skillFilter)
       const matchCollegeName = selectedCollege === 'All' || normalizeCollege(t.college) === normalizeCollege(selectedCollege)
+      const itemHasCollege = isRealCollegeName(t.college)
       const same = isSameCollege(t.college)
       const matchScope =
         collegeScope === 'all' ||
-        (collegeScope === 'my_college' ? same : !same)
+        (collegeScope === 'my_college'
+          ? hasRealCollege && same
+          : hasRealCollege && itemHasCollege && !same)
       const matchQuery =
         !q ||
         t.name.toLowerCase().includes(q) ||
@@ -2202,10 +2215,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                   <VerifiedIcon size={15} />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                  <span className="text-[12.5px] font-medium" style={{ color: 'var(--cb-accent)' }}>
-                                    {t.college}
+                                  <span
+                                    className="text-[12.5px] font-medium"
+                                    style={{ color: isRealCollegeName(t.college) ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}
+                                  >
+                                    {displayCollege(t.college)}
                                   </span>
-                                  {hasRealCollege && t.college.trim().toLowerCase() !== 'your college' && (
+                                  {hasRealCollege && isRealCollegeName(t.college) && (
                                     <span
                                       className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
                                       style={
@@ -2281,10 +2297,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                   <VerifiedIcon size={15} />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                  <span className="text-[12.5px] font-medium" style={{ color: 'var(--cb-accent)' }}>
-                                    {t.college}
+                                  <span
+                                    className="text-[12.5px] font-medium"
+                                    style={{ color: isRealCollegeName(t.college) ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}
+                                  >
+                                    {displayCollege(t.college)}
                                   </span>
-                                  {hasRealCollege && t.college.trim().toLowerCase() !== 'your college' && (
+                                  {hasRealCollege && isRealCollegeName(t.college) && (
                                     <span
                                       className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
                                       style={
@@ -2354,19 +2373,35 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       })}
                       {filteredTeammates.length === 0 && (
                         <div className="col-span-full cb-card p-10 text-center text-[13.5px]" style={{ color: 'var(--cb-ink-3)' }}>
-                          No students match this filter. Try switching to{' '}
-                          <button
-                            type="button"
-                            className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
-                            onClick={() => {
-                              setCollegeScope('all')
-                              setSelectedCollege('All')
-                              setSkillFilter('All')
-                            }}
-                          >
-                            All Colleges
-                          </button>
-                          .
+                          {!hasRealCollege && collegeScope !== 'all' ? (
+                            <>
+                              Set your real college name in{' '}
+                              <button
+                                type="button"
+                                className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                                onClick={() => setTab('profile')}
+                              >
+                                Profile Settings
+                              </button>{' '}
+                              to unlock <strong>My College</strong> &amp; <strong>Cross-College</strong> matching.
+                            </>
+                          ) : (
+                            <>
+                              No students with a different college match this filter yet. Try switching to{' '}
+                              <button
+                                type="button"
+                                className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                                onClick={() => {
+                                  setCollegeScope('all')
+                                  setSelectedCollege('All')
+                                  setSkillFilter('All')
+                                }}
+                              >
+                                All Colleges
+                              </button>
+                              .
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
