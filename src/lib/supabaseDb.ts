@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Real-world Supabase data layer for CampusBuild.
  * Handles:
  *  - Real student profiles directory
@@ -6,7 +6,7 @@
  *  - Real team invites
  *  - Real conversations, group chats, DMs, and persisted messages
  */
-import type { ChatGroup, ChatMember, ChatMessage, ProjectItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
+import type { ChatGroup, ChatMember, ChatMessage, HackathonItem, ProjectItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
 import { isSupabaseConfigured, loadToken, supabaseFetchUser } from './supabaseAuth'
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? ''
@@ -186,7 +186,7 @@ function rowToProject(row: ProjectRow, currentUserId: string | null, fallbackCov
     membersCount: row.members_count ?? 1,
     maxMembers: row.max_members ?? 4,
     stage: row.stage ?? 'Idea',
-    timeline: row.timeline ?? '4–6 weeks',
+    timeline: row.timeline ?? '4â€“6 weeks',
     isMine: Boolean(currentUserId && row.owner_id === currentUserId),
     githubUrl: row.github_url ?? '',
     figmaUrl: row.figma_url ?? '',
@@ -644,7 +644,7 @@ export async function dbFetchConversations(
       return {
         id: c.id,
         name: other ? other.name : c.name,
-        subtitle: other ? `${other.college} · Direct Message` : c.subtitle || `${members.length} members`,
+        subtitle: other ? `${other.college} Â· Direct Message` : c.subtitle || `${members.length} members`,
         description: c.description || undefined,
         avatar: other?.avatar || c.avatar || fallbackCovers[idx % fallbackCovers.length]!,
         unread: 0,
@@ -727,6 +727,137 @@ export async function dbCreateConversation(params: {
       })
     }
     return true
+  } catch {
+    return false
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Hackathons & Team-Up Registrations
+// ----------------------------------------------------------------------------
+
+export async function dbFetchHackathons(
+  currentUserId: string | null,
+): Promise<{ items: HackathonItem[]; registeredIds: string[]; counts: Record<string, number> } | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const [hRes, rRes] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/hackathons?select=*&order=created_at.desc`, {
+        method: 'GET',
+        headers: getHeaders(),
+      }),
+      fetch(`${SUPABASE_URL}/rest/v1/hackathon_registrations?select=hackathon_id,user_id`, {
+        method: 'GET',
+        headers: getHeaders(),
+      }),
+    ])
+    if (!hRes.ok) return null
+    const hRows = (await hRes.json()) as {
+      id: string
+      created_by: string | null
+      title: string
+      organizer: string
+      mode: 'Online' | 'In-Person' | 'Hybrid'
+      location: string
+      prize_pool: string
+      deadline: string
+      max_team_size: number
+      description: string
+      register_url: string
+      created_at: string
+    }[]
+    const registeredIds: string[] = []
+    const counts: Record<string, number> = {}
+    if (rRes.ok) {
+      const rRows = (await rRes.json()) as { hackathon_id: string; user_id: string }[]
+      for (const r of rRows) {
+        counts[r.hackathon_id] = (counts[r.hackathon_id] ?? 0) + 1
+        if (currentUserId && r.user_id === currentUserId) {
+          registeredIds.push(r.hackathon_id)
+        }
+      }
+    }
+    return {
+      items: hRows.map((h) => ({
+        id: h.id,
+        title: h.title,
+        organizer: h.organizer || 'Student Community',
+        mode: h.mode || 'Online',
+        location: h.location || 'Remote',
+        prizePool: h.prize_pool || '',
+        deadline: h.deadline || 'Open',
+        maxTeamSize: h.max_team_size || 4,
+        description: h.description || '',
+        registerUrl: h.register_url || '',
+        createdAt: h.created_at,
+        isMine: Boolean(currentUserId && h.created_by === currentUserId),
+      })),
+      registeredIds,
+      counts,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function dbCreateHackathon(
+  item: Omit<HackathonItem, 'id' | 'createdAt' | 'isMine'>,
+  userId: string,
+): Promise<{ id?: string; ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !loadToken()) return { ok: false, error: 'Not signed in' }
+  const id = `hack-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/hackathons`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id,
+        created_by: userId,
+        title: item.title,
+        organizer: item.organizer,
+        mode: item.mode,
+        location: item.location,
+        prize_pool: item.prizePool,
+        deadline: item.deadline,
+        max_team_size: item.maxTeamSize,
+        description: item.description,
+        register_url: item.registerUrl,
+      }),
+    })
+    if (!res.ok) {
+      const msg = await res.text().catch(() => `HTTP ${res.status}`)
+      return { ok: false, error: msg || `HTTP ${res.status}` }
+    }
+    return { ok: true, id }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
+  }
+}
+
+export async function dbToggleHackathonRegistration(
+  hackathonId: string,
+  userId: string,
+  register: boolean,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    if (register) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/hackathon_registrations`, {
+        method: 'POST',
+        headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+        body: JSON.stringify({
+          hackathon_id: hackathonId,
+          user_id: userId,
+          status: 'looking_for_team',
+        }),
+      })
+      return res.ok
+    }
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/hackathon_registrations?hackathon_id=eq.${encodeURIComponent(hackathonId)}&user_id=eq.${encodeURIComponent(userId)}`,
+      { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
+    )
+    return res.ok
   } catch {
     return false
   }
@@ -1140,3 +1271,4 @@ export async function dbRespondToProjectInvitation(
     return false
   }
 }
+

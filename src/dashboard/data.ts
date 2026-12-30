@@ -9,7 +9,22 @@ import pHackathon from '../signup-flow-web/assets/project-hackathon.jpg'
 import pPlacement from '../signup-flow-web/assets/project-placement.jpg'
 import pMessMate from '../signup-flow-web/assets/project-messmate.jpg'
 
-export type DashboardTab = 'discover' | 'teammates' | 'teams' | 'messages' | 'profile' | 'admin'
+export type DashboardTab = 'discover' | 'teammates' | 'teams' | 'messages' | 'hackathons' | 'profile' | 'admin'
+
+export interface HackathonItem {
+  id: string
+  title: string
+  organizer: string
+  mode: 'Online' | 'In-Person' | 'Hybrid'
+  location: string
+  prizePool: string
+  deadline: string
+  maxTeamSize: number
+  description: string
+  registerUrl: string
+  createdAt: string
+  isMine?: boolean
+}
 
 export interface ChatMessage {
   id: string

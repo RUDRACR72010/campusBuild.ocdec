@@ -7,10 +7,12 @@ import type { AccountResult } from '../signup-flow-web/useSignupFlow'
 import {
   dbAddMemberToConversation,
   dbCreateConversation,
+  dbCreateHackathon,
   dbCreateProject,
   dbFetchConversations,
   dbFetchDirectoryProfiles,
   dbFetchFriendData,
+  dbFetchHackathons,
   dbFetchIncomingRequests,
   dbFetchInvitedIds,
   dbFetchMyRequests,
@@ -26,6 +28,7 @@ import {
   dbSendMessage,
   dbSendProjectInvitation,
   dbSendTeamInvite,
+  dbToggleHackathonRegistration,
   dbUpdateMessage,
   dbUpdateProjectMembersCount,
   dbUpsertProfile,
@@ -39,12 +42,14 @@ import {
 import { getSupabaseClient } from '../lib/supabaseClient'
 import { isSupabaseConfigured } from '../lib/supabaseAuth'
 import { uploadCampusImage } from '../lib/supabaseStorage'
-import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type ProjectItem, type TeammateItem } from './data'
+import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type HackathonItem, type ProjectItem, type TeammateItem } from './data'
 import { GroupChat } from './GroupChat'
 import { TeamWorkspace } from './TeamWorkspace'
 import { AdminPanel } from './AdminPanel'
 import { StudentProfileModal } from './StudentProfileModal'
 import { InviteToProjectModal } from './InviteToProjectModal'
+import { HackathonsView } from './HackathonsView'
+import { AchievementsPanel } from './AchievementsPanel'
 import { isAdminEmail } from '../lib/supabaseAdmin'
 import {
   BellIcon,
@@ -58,6 +63,7 @@ import {
   PlusIcon,
   SearchIcon,
   SendIcon,
+  TrophyIcon,
   UserIcon,
   UsersIcon,
   VerifiedIcon,
@@ -115,6 +121,7 @@ const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof CompassIcon }[]
   { id: 'discover', label: 'Discover Projects', icon: CompassIcon },
   { id: 'teammates', label: 'Find Teammates', icon: UsersIcon },
   { id: 'teams', label: 'My Teams', icon: LayersIcon },
+  { id: 'hackathons', label: 'Hackathons', icon: TrophyIcon },
   { id: 'messages', label: 'Group Chats', icon: MessageIcon },
 ]
 
@@ -122,7 +129,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [tab, setTab] = useState<DashboardTab>(() => {
     try {
       const saved = localStorage.getItem('cb_active_tab_v1') as DashboardTab | null
-      const valid: DashboardTab[] = ['discover', 'teammates', 'teams', 'messages', 'profile', 'admin']
+      const valid: DashboardTab[] = ['discover', 'teammates', 'teams', 'messages', 'hackathons', 'profile', 'admin']
       if (saved && valid.includes(saved)) return saved
     } catch {
       /* ignore */
@@ -235,6 +242,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [sentProjectInviteKeys, setSentProjectInviteKeys] = useState<string[]>([])
   const [viewingStudent, setViewingStudent] = useState<TeammateItem | null>(null)
   const [invitingStudent, setInvitingStudent] = useState<TeammateItem | null>(null)
+  const [hackathons, setHackathons] = useState<HackathonItem[]>([])
+  const [registeredHackIds, setRegisteredHackIds] = useState<string[]>([])
+  const [hackRegCounts, setHackRegCounts] = useState<Record<string, number>>({})
   const [editCollege, setEditCollege] = useState(user.college)
   const [editSkills, setEditSkills] = useState<string[]>(user.skills)
   const [editBio, setEditBio] = useState('Building real-world student projects and looking to collaborate across colleges.')
@@ -286,7 +296,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         return
       }
       const myIds = (remoteProjects ?? []).filter((p) => p.isMine).map((p) => p.id)
-      const [myReqs, invIds, profile, convs, incoming, friendData, projInvData] = await Promise.all([
+      const [myReqs, invIds, profile, convs, incoming, friendData, projInvData, hackData] = await Promise.all([
         dbFetchMyRequests(uid),
         dbFetchInvitedIds(uid),
         dbFetchProfile(uid),
@@ -294,8 +304,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         dbFetchIncomingRequests(myIds),
         dbFetchFriendData(uid),
         dbFetchProjectInvitations(uid),
+        dbFetchHackathons(uid),
       ])
       if (cancelled) return
+      if (hackData) {
+        setHackathons(hackData.items)
+        setRegisteredHackIds(hackData.registeredIds)
+        setHackRegCounts(hackData.counts)
+      }
       if (myReqs) {
         setRequestedIds(myReqs.filter((r) => r.status === 'pending').map((r) => r.projectId))
         setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
@@ -1214,6 +1230,56 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     notify(status === 'accepted' ? `You joined ${inv.projectTitle}!` : `Invitation declined`)
   }
 
+  const handleCreateHackathon = async (
+    item: Omit<HackathonItem, 'id' | 'createdAt' | 'isMine'>,
+  ): Promise<boolean> => {
+    if (!supabaseUserId || !isLiveDb) {
+      const local: HackathonItem = {
+        ...item,
+        id: `hack-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        isMine: true,
+      }
+      setHackathons((prev) => [local, ...prev])
+      notify(`"${item.title}" posted!`)
+      return true
+    }
+    const res = await dbCreateHackathon(item, supabaseUserId)
+    if (!res.ok || !res.id) {
+      notify(res.error || 'Could not post hackathon. Please try again.')
+      return false
+    }
+    setHackathons((prev) => [
+      { ...item, id: res.id!, createdAt: new Date().toISOString(), isMine: true },
+      ...prev,
+    ])
+    notify(`"${item.title}" is now live!`)
+    return true
+  }
+
+  const handleToggleHackathon = (hackathonId: string) => {
+    const isJoined = registeredHackIds.includes(hackathonId)
+    const nextRegister = !isJoined
+    setRegisteredHackIds((prev) =>
+      nextRegister ? [...prev, hackathonId] : prev.filter((id) => id !== hackathonId),
+    )
+    setHackRegCounts((prev) => ({
+      ...prev,
+      [hackathonId]: Math.max(0, (prev[hackathonId] ?? 0) + (nextRegister ? 1 : -1)),
+    }))
+    if (supabaseUserId && isLiveDb) {
+      void dbToggleHackathonRegistration(hackathonId, supabaseUserId, nextRegister).then((ok) => {
+        if (!ok) {
+          setRegisteredHackIds((prev) =>
+            isJoined ? [...prev, hackathonId] : prev.filter((id) => id !== hackathonId),
+          )
+          notify('Could not update hackathon status.')
+        }
+      })
+    }
+    notify(nextRegister ? 'Joined hackathon! Click Find Team to collaborate.' : 'Removed from joined hackathons')
+  }
+
   const startFriendChat = async (friend: TeammateItem) => {
     const dmId = `dm-${[supabaseUserId ?? 'me', friend.id].sort().join('-')}`
     const existing = groups.find((g) => g.id === dmId || (g.isDirect && g.members.some((m) => m.id === friend.id)))
@@ -1378,6 +1444,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     teammates: ['Find Teammates', 'Connect with verified builders for your project or next hackathon.'],
     teams: ['My Teams', 'Manage your posted project ideas and pending join requests.'],
     messages: ['Group Chats', 'Collaborate in real time with your cross-college project teams.'],
+    hackathons: ['Hackathons', 'Discover upcoming hackathons and form winning cross-college teams.'],
     profile: ['Your Profile', 'Keep your college and skills up to date for better team matches.'],
     admin: ['Admin Panel', 'Monitor students, projects, requests, chats, and workspace activity across CampusBuild.'],
   }
@@ -1588,11 +1655,21 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     type="button"
                     className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium hover:bg-slate-100 cursor-pointer"
                     onClick={() => {
+                      setTab('hackathons')
+                      setShowProfileMenu(false)
+                    }}
+                  >
+                    <TrophyIcon size={15} /> Hackathons
+                  </button>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium hover:bg-slate-100 cursor-pointer"
+                    onClick={() => {
                       setTab('profile')
                       setShowProfileMenu(false)
                     }}
                   >
-                    <UserIcon size={15} /> Profile Settings
+                    <UserIcon size={15} /> Profile &amp; Achievements
                   </button>
                   {isAdminEmail(user.email) && (
                     <button
@@ -2572,6 +2649,28 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                 </motion.div>
               )}
 
+              {tab === 'hackathons' && (
+                <motion.div
+                  key="hackathons"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22 }}
+                >
+                  <HackathonsView
+                    hackathons={hackathons}
+                    registeredIds={registeredHackIds}
+                    registrationCounts={hackRegCounts}
+                    onToggleRegister={handleToggleHackathon}
+                    onCreateHackathon={handleCreateHackathon}
+                    onFindTeammates={() => {
+                      setNetworkTab('discover')
+                      setTab('teammates')
+                    }}
+                  />
+                </motion.div>
+              )}
+
               {tab === 'admin' && isAdminEmail(user.email) && (
                 <motion.div
                   key="admin"
@@ -2735,6 +2834,23 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       </div>
                     </div>
                   </div>
+
+                  <AchievementsPanel
+                    projectsPostedCount={myProjects.length}
+                    joinedTeamsCount={joinedProjects.length}
+                    connectionsCount={friendIds.length}
+                    crossCollegeConnectionsCount={
+                      connectedTeammates.filter(
+                        (t) =>
+                          hasRealCollege &&
+                          t.college.trim().toLowerCase() !== 'your college' &&
+                          !isSameCollege(t.college),
+                      ).length
+                    }
+                    hackathonsJoinedCount={registeredHackIds.length}
+                    userCollege={editCollege || user.college}
+                    allCollegesCount={allColleges.length}
+                  />
                 </motion.div>
               )}
             </AnimatePresence>
