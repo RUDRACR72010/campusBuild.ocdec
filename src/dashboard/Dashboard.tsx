@@ -125,6 +125,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   })
   const [search, setSearch] = useState('')
   const [skillFilter, setSkillFilter] = useState<string>('All')
+  const [collegeScope, setCollegeScope] = useState<'all' | 'my_college' | 'cross_college'>('all')
+  const [selectedCollege, setSelectedCollege] = useState<string>('All')
+  const [networkTab, setNetworkTab] = useState<'discover' | 'connections' | 'requests'>('discover')
   const [projects, setProjects] = useState<ProjectItem[]>(() => (isSupabaseConfigured() ? [] : INITIAL_PROJECTS))
   const [contacts, setContacts] = useState<TeammateItem[]>(() => {
     if (isSupabaseConfigured()) return []
@@ -674,32 +677,75 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
   }, [])
 
+  const normalizeCollege = (value?: string | null) => (value || '').trim().toLowerCase()
+  const myCollegeNorm = normalizeCollege(editCollege || user.college)
+  const hasRealCollege = Boolean(myCollegeNorm && myCollegeNorm !== 'your college')
+
+  const isSameCollege = (college?: string | null) => {
+    if (!hasRealCollege) return false
+    return normalizeCollege(college) === myCollegeNorm
+  }
+
+  const allColleges = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const p of projects) {
+      const clean = p.college.trim()
+      const key = normalizeCollege(clean)
+      if (clean && key !== 'your college' && !map.has(key)) map.set(key, clean)
+    }
+    for (const t of contacts) {
+      const clean = t.college.trim()
+      const key = normalizeCollege(clean)
+      if (clean && key !== 'your college' && !map.has(key)) map.set(key, clean)
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
+  }, [projects, contacts])
+
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase()
     return projects.filter((p) => {
       const matchSkill = skillFilter === 'All' || p.lookingFor.includes(skillFilter)
+      const matchCollegeName = selectedCollege === 'All' || normalizeCollege(p.college) === normalizeCollege(selectedCollege)
+      const same = isSameCollege(p.college)
+      const matchScope =
+        collegeScope === 'all' ||
+        (collegeScope === 'my_college' ? same : !same)
       const matchQuery =
         !q ||
         p.title.toLowerCase().includes(q) ||
         p.summary.toLowerCase().includes(q) ||
         p.college.toLowerCase().includes(q) ||
         p.lookingFor.some((s) => s.toLowerCase().includes(q))
-      return matchSkill && matchQuery
+      return matchSkill && matchCollegeName && matchScope && matchQuery
     })
-  }, [projects, skillFilter, search])
+  }, [projects, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search])
 
   const filteredTeammates = useMemo(() => {
     const q = search.trim().toLowerCase()
     return contacts.filter((t) => {
       const matchSkill = skillFilter === 'All' || t.skills.includes(skillFilter)
+      const matchCollegeName = selectedCollege === 'All' || normalizeCollege(t.college) === normalizeCollege(selectedCollege)
+      const same = isSameCollege(t.college)
+      const matchScope =
+        collegeScope === 'all' ||
+        (collegeScope === 'my_college' ? same : !same)
       const matchQuery =
         !q ||
         t.name.toLowerCase().includes(q) ||
         t.college.toLowerCase().includes(q) ||
         t.skills.some((s) => s.toLowerCase().includes(q))
-      return matchSkill && matchQuery
+      return matchSkill && matchCollegeName && matchScope && matchQuery
     })
-  }, [contacts, skillFilter, search])
+  }, [contacts, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search])
+
+  const connectedTeammates = useMemo(
+    () => contacts.filter((t) => friendIds.includes(t.id)),
+    [contacts, friendIds],
+  )
+  const sentPendingTeammates = useMemo(
+    () => contacts.filter((t) => invitedIds.includes(t.id) && !friendIds.includes(t.id)),
+    [contacts, invitedIds, friendIds],
+  )
 
   const matchingRolesCount = useMemo(
     () => projects.filter((p) => !p.isMine && p.lookingFor.some((s) => user.skills.includes(s))).length,
@@ -1542,8 +1588,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     {[
                       { label: 'Active Projects', value: String(projects.length) },
                       { label: 'Matching Your Skills', value: String(matchingRolesCount), accent: true },
-                      { label: 'Verified Colleges', value: '120+' },
-                      { label: 'Pending Requests', value: String(requestedIds.length) },
+                      { label: 'Active Colleges', value: String(allColleges.length || 1) },
+                      { label: 'My Connections', value: String(friendIds.length) },
                     ].map((s) => (
                       <div key={s.label} className="cb-stat-card">
                         <div className="text-[12px] font-medium" style={{ color: 'var(--cb-ink-3)' }}>
@@ -1557,6 +1603,48 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                         </div>
                       </div>
                     ))}
+                  </div>
+
+                  {/* Campus Network / Cross-College Filter */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white border" style={{ borderColor: 'var(--cb-line)' }}>
+                      {([
+                        { id: 'all', label: 'All Colleges' },
+                        { id: 'my_college', label: 'My College' },
+                        { id: 'cross_college', label: 'Cross-College' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className="px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold cursor-pointer transition"
+                          style={
+                            collegeScope === opt.id
+                              ? { background: '#2563EB', color: '#fff' }
+                              : { color: 'var(--cb-ink-2)' }
+                          }
+                          onClick={() => setCollegeScope(opt.id)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {allColleges.length > 0 && (
+                      <select
+                        className="cb-input"
+                        style={{ width: 'auto', minWidth: 185, height: 38, padding: '0 12px', fontSize: 13, borderRadius: 999 }}
+                        value={selectedCollege}
+                        onChange={(e) => setSelectedCollege(e.target.value)}
+                        aria-label="Filter by college"
+                      >
+                        <option value="All">All Colleges ({allColleges.length})</option>
+                        {allColleges.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   {/* Skill filters */}
@@ -1612,8 +1700,22 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 {project.title}
                               </h3>
                             </div>
-                            <div className="mt-1 text-[13.5px] sm:text-[12.5px] font-semibold" style={{ color: '#1d4ed8' }}>
-                              {project.college}
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="text-[13.5px] sm:text-[12.5px] font-semibold" style={{ color: '#1d4ed8' }}>
+                                {project.college}
+                              </span>
+                              {hasRealCollege && project.college.trim().toLowerCase() !== 'your college' && (
+                                <span
+                                  className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                                  style={
+                                    isSameCollege(project.college)
+                                      ? { background: 'rgba(22,163,74,0.1)', color: '#15803d' }
+                                      : { background: 'rgba(99,102,241,0.1)', color: '#4338ca' }
+                                  }
+                                >
+                                  {isSameCollege(project.college) ? 'Same College' : 'Cross-College'}
+                                </span>
+                              )}
                             </div>
                             <p
                               className="mt-2.5 line-clamp-3 sm:line-clamp-2 text-[14.5px] sm:text-[13.5px] leading-[1.55]"
@@ -1721,24 +1823,98 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   transition={{ duration: 0.22 }}
                   className="mx-auto max-w-[1160px]"
                 >
-                  <div className="flex flex-wrap items-center gap-2 mb-6">
-                    {['All', ...SKILLS].map((s) => (
+                  {/* Network Sub-Tabs */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white border" style={{ borderColor: 'var(--cb-line)' }}>
                       <button
-                        key={s}
                         type="button"
-                        className="cb-chip"
-                        data-on={skillFilter === s ? '' : undefined}
-                        onClick={() => setSkillFilter(s)}
+                        className="px-4 py-1.5 rounded-full text-[13px] font-semibold cursor-pointer transition"
+                        style={networkTab === 'discover' ? { background: '#0f172a', color: '#fff' } : { color: 'var(--cb-ink-2)' }}
+                        onClick={() => setNetworkTab('discover')}
                       >
-                        {s}
+                        Discover ({filteredTeammates.length})
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        className="px-4 py-1.5 rounded-full text-[13px] font-semibold cursor-pointer transition"
+                        style={networkTab === 'connections' ? { background: '#0f172a', color: '#fff' } : { color: 'var(--cb-ink-2)' }}
+                        onClick={() => setNetworkTab('connections')}
+                      >
+                        Connections ({connectedTeammates.length})
+                      </button>
+                      <button
+                        type="button"
+                        className="px-4 py-1.5 rounded-full text-[13px] font-semibold cursor-pointer transition"
+                        style={networkTab === 'requests' ? { background: '#0f172a', color: '#fff' } : { color: 'var(--cb-ink-2)' }}
+                        onClick={() => setNetworkTab('requests')}
+                      >
+                        Requests ({incomingFriends.length + sentPendingTeammates.length})
+                      </button>
+                    </div>
+
+                    {networkTab === 'discover' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white border" style={{ borderColor: 'var(--cb-line)' }}>
+                          {([
+                            { id: 'all', label: 'All' },
+                            { id: 'my_college', label: 'My College' },
+                            { id: 'cross_college', label: 'Cross-College' },
+                          ] as const).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className="px-3 py-1 rounded-full text-[12px] font-semibold cursor-pointer transition"
+                              style={
+                                collegeScope === opt.id
+                                  ? { background: '#2563EB', color: '#fff' }
+                                  : { color: 'var(--cb-ink-2)' }
+                              }
+                              onClick={() => setCollegeScope(opt.id)}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        {allColleges.length > 0 && (
+                          <select
+                            className="cb-input"
+                            style={{ width: 'auto', minWidth: 170, height: 36, padding: '0 12px', fontSize: 12.5, borderRadius: 999 }}
+                            value={selectedCollege}
+                            onChange={(e) => setSelectedCollege(e.target.value)}
+                            aria-label="Filter students by college"
+                          >
+                            <option value="All">All Colleges</option>
+                            {allColleges.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {incomingFriends.length > 0 && (
+                  {networkTab === 'discover' && (
+                    <div className="flex flex-wrap items-center gap-2 mb-6">
+                      {['All', ...SKILLS].map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          className="cb-chip"
+                          data-on={skillFilter === s ? '' : undefined}
+                          onClick={() => setSkillFilter(s)}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {(networkTab === 'requests' || (networkTab === 'discover' && incomingFriends.length > 0)) && incomingFriends.length > 0 && (
                     <section className="mb-7">
                       <h2 className="su-display text-[17px] font-bold mb-3">
-                        Incoming Friend Requests ({incomingFriends.length})
+                        Incoming Connection Requests ({incomingFriends.length})
                       </h2>
                       <div className="space-y-3">
                         {incomingFriends.map((fr) => (
@@ -1746,7 +1922,21 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                             <div className="flex items-center gap-3 min-w-0 flex-1">
                               <Avatar src={fr.avatar} name={fr.name} size={42} />
                               <div className="min-w-0 flex-1">
-                                <div className="su-display text-[15px] font-bold truncate">{fr.name}</div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="su-display text-[15px] font-bold truncate">{fr.name}</span>
+                                  {hasRealCollege && fr.college.trim().toLowerCase() !== 'your college' && (
+                                    <span
+                                      className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                                      style={
+                                        isSameCollege(fr.college)
+                                          ? { background: 'rgba(22,163,74,0.1)', color: '#15803d' }
+                                          : { background: 'rgba(99,102,241,0.1)', color: '#4338ca' }
+                                      }
+                                    >
+                                      {isSameCollege(fr.college) ? 'Same College' : 'Cross-College'}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[12px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
                                   {fr.college}
                                 </div>
@@ -1776,49 +1966,110 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     </section>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                    {filteredTeammates.map((t) => {
-                      const invited = invitedIds.includes(t.id)
-                      const isFriend = friendIds.includes(t.id)
-                      return (
-                        <div key={t.id} className="cb-card p-5 flex flex-col">
-                          <div className="flex items-start gap-3.5">
-                            <Avatar src={t.avatar} name={t.name} size={52} />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="su-display truncate text-[16px] font-bold">{t.name}</span>
-                                <VerifiedIcon size={15} />
+                  {networkTab === 'requests' && (
+                    <section className="mb-7">
+                      <h2 className="su-display text-[17px] font-bold mb-3">
+                        Sent Pending Requests ({sentPendingTeammates.length})
+                      </h2>
+                      {sentPendingTeammates.length === 0 && incomingFriends.length === 0 ? (
+                        <div className="cb-card p-8 text-center text-[13.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+                          No pending connection requests right now. Discover students across colleges to connect!
+                        </div>
+                      ) : sentPendingTeammates.length === 0 ? (
+                        <div className="cb-card p-6 text-[13.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+                          You have no outgoing pending requests.
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {sentPendingTeammates.map((t) => (
+                            <div key={t.id} className="cb-card p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <Avatar src={t.avatar} name={t.name} size={42} />
+                                <div className="min-w-0">
+                                  <div className="su-display text-[15px] font-bold truncate">{t.name}</div>
+                                  <div className="text-[12px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
+                                    {t.college} · {t.skills.slice(0, 2).join(', ')}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="text-[12.5px] font-medium" style={{ color: 'var(--cb-accent)' }}>
-                                {t.college}
-                              </div>
-                              <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
-                                @{t.handle} · {t.year}
+                              <button
+                                type="button"
+                                className="cb-btn-ghost cb-btn-done shrink-0"
+                                style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
+                                onClick={() => toggleInvite(t.id, t.name)}
+                              >
+                                <CheckIcon size={13} /> Cancel
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  {networkTab === 'connections' && (
+                    connectedTeammates.length === 0 ? (
+                      <div className="cb-card p-10 text-center">
+                        <p className="text-[14.5px] font-semibold" style={{ color: 'var(--cb-ink)' }}>
+                          No connections yet
+                        </p>
+                        <p className="mt-1 text-[13px]" style={{ color: 'var(--cb-ink-3)' }}>
+                          Connect with builders from your college or across colleges to message and collaborate.
+                        </p>
+                        <button
+                          type="button"
+                          className="cb-btn-primary mt-4"
+                          onClick={() => setNetworkTab('discover')}
+                        >
+                          Discover Students
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                        {connectedTeammates.map((t) => (
+                          <div key={t.id} className="cb-card p-5 flex flex-col">
+                            <div className="flex items-start gap-3.5">
+                              <Avatar src={t.avatar} name={t.name} size={50} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="su-display truncate text-[16px] font-bold">{t.name}</span>
+                                  <VerifiedIcon size={15} />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span className="text-[12.5px] font-medium" style={{ color: 'var(--cb-accent)' }}>
+                                    {t.college}
+                                  </span>
+                                  {hasRealCollege && t.college.trim().toLowerCase() !== 'your college' && (
+                                    <span
+                                      className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                      style={
+                                        isSameCollege(t.college)
+                                          ? { background: 'rgba(22,163,74,0.1)', color: '#15803d' }
+                                          : { background: 'rgba(99,102,241,0.1)', color: '#4338ca' }
+                                      }
+                                    >
+                                      {isSameCollege(t.college) ? 'Same College' : 'Cross-College'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                                  @{t.handle} · {t.year}
+                                </div>
                               </div>
                             </div>
-                          </div>
-
-                          <p className="mt-3.5 text-[13px] leading-relaxed" style={{ color: 'var(--cb-ink-2)' }}>
-                            {t.bio}
-                          </p>
-
-                          <div className="mt-3.5 flex flex-wrap gap-1.5">
-                            {t.skills.map((skill) => (
-                              <span
-                                key={skill}
-                                className="rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
-                                style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}
-                              >
-                                {skill}
-                              </span>
-                            ))}
-                          </div>
-
-                          <div className="mt-auto pt-4 mt-4 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--cb-line)' }}>
-                            <span className="text-[11.5px] font-medium truncate" style={{ color: '#15803d' }}>
-                              ● {t.availability}
-                            </span>
-                            {isFriend ? (
+                            <div className="mt-3.5 flex flex-wrap gap-1.5">
+                              {t.skills.map((skill) => (
+                                <span
+                                  key={skill}
+                                  className="rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
+                                  style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}
+                                >
+                                  {skill}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="mt-auto pt-4 mt-4 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--cb-line)' }}>
+                              <span className="text-[11.5px] font-semibold text-emerald-700">✓ Connected</span>
                               <button
                                 type="button"
                                 className="cb-btn-primary shrink-0"
@@ -1827,27 +2078,118 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                               >
                                 <MessageIcon size={13} /> Message
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`cb-btn-ghost shrink-0 ${invited ? 'cb-btn-done' : ''}`}
-                                style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
-                                onClick={() => toggleInvite(t.id, t.name)}
-                              >
-                                {invited ? (
-                                  <>
-                                    <CheckIcon size={13} /> Request Sent
-                                  </>
-                                ) : (
-                                  'Add Friend'
-                                )}
-                              </button>
-                            )}
+                            </div>
                           </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+
+                  {networkTab === 'discover' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                      {filteredTeammates.map((t) => {
+                        const invited = invitedIds.includes(t.id)
+                        const isFriend = friendIds.includes(t.id)
+                        return (
+                          <div key={t.id} className="cb-card p-5 flex flex-col">
+                            <div className="flex items-start gap-3.5">
+                              <Avatar src={t.avatar} name={t.name} size={52} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="su-display truncate text-[16px] font-bold">{t.name}</span>
+                                  <VerifiedIcon size={15} />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span className="text-[12.5px] font-medium" style={{ color: 'var(--cb-accent)' }}>
+                                    {t.college}
+                                  </span>
+                                  {hasRealCollege && t.college.trim().toLowerCase() !== 'your college' && (
+                                    <span
+                                      className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                      style={
+                                        isSameCollege(t.college)
+                                          ? { background: 'rgba(22,163,74,0.1)', color: '#15803d' }
+                                          : { background: 'rgba(99,102,241,0.1)', color: '#4338ca' }
+                                      }
+                                    >
+                                      {isSameCollege(t.college) ? 'Same College' : 'Cross-College'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                                  @{t.handle} · {t.year}
+                                </div>
+                              </div>
+                            </div>
+
+                            <p className="mt-3.5 text-[13px] leading-relaxed" style={{ color: 'var(--cb-ink-2)' }}>
+                              {t.bio}
+                            </p>
+
+                            <div className="mt-3.5 flex flex-wrap gap-1.5">
+                              {t.skills.map((skill) => (
+                                <span
+                                  key={skill}
+                                  className="rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
+                                  style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}
+                                >
+                                  {skill}
+                                </span>
+                              ))}
+                            </div>
+
+                            <div className="mt-auto pt-4 mt-4 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--cb-line)' }}>
+                              <span className="text-[11.5px] font-medium truncate" style={{ color: '#15803d' }}>
+                                ● {t.availability}
+                              </span>
+                              {isFriend ? (
+                                <button
+                                  type="button"
+                                  className="cb-btn-primary shrink-0"
+                                  style={{ height: 34, padding: '0 13px', fontSize: 12.5, background: '#16a34a' }}
+                                  onClick={() => void startFriendChat(t)}
+                                >
+                                  <MessageIcon size={13} /> Message
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={`cb-btn-ghost shrink-0 ${invited ? 'cb-btn-done' : ''}`}
+                                  style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
+                                  onClick={() => toggleInvite(t.id, t.name)}
+                                >
+                                  {invited ? (
+                                    <>
+                                      <CheckIcon size={13} /> Request Sent
+                                    </>
+                                  ) : (
+                                    'Connect'
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                      {filteredTeammates.length === 0 && (
+                        <div className="col-span-full cb-card p-10 text-center text-[13.5px]" style={{ color: 'var(--cb-ink-3)' }}>
+                          No students match this filter. Try switching to{' '}
+                          <button
+                            type="button"
+                            className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                            onClick={() => {
+                              setCollegeScope('all')
+                              setSelectedCollege('All')
+                              setSkillFilter('All')
+                            }}
+                          >
+                            All Colleges
+                          </button>
+                          .
                         </div>
-                      )
-                    })}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </motion.div>
               )}
 
