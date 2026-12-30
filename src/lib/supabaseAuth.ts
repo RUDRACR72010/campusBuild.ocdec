@@ -14,10 +14,10 @@ const REFRESH_TOKEN_KEY = 'cb_supabase_refresh_token_v1'
 export const isSupabaseConfigured = () =>
   Boolean(
     SUPABASE_URL &&
-      SUPABASE_ANON_KEY &&
-      !SUPABASE_URL.includes('YOUR_PROJECT_REF') &&
-      !SUPABASE_ANON_KEY.includes('PASTE_YOUR') &&
-      !SUPABASE_ANON_KEY.startsWith('sb_secret_'),
+    SUPABASE_ANON_KEY &&
+    !SUPABASE_URL.includes('YOUR_PROJECT_REF') &&
+    !SUPABASE_ANON_KEY.includes('PASTE_YOUR') &&
+    !SUPABASE_ANON_KEY.startsWith('sb_secret_'),
   )
 
 interface SupabaseAuthError {
@@ -260,6 +260,12 @@ export async function supabaseGetSessionUser(
 export function supabaseSignInWithGoogle(): void {
   const redirectTo = encodeURIComponent(window.location.origin)
   window.location.href = `${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${redirectTo}`
+}
+
+/** Starts real GitHub OAuth sign-in via Supabase Auth. */
+export function supabaseSignInWithGitHub(): void {
+  const redirectTo = encodeURIComponent(window.location.origin)
+  window.location.href = `${SUPABASE_URL}/auth/v1/authorize?provider=github&redirect_to=${redirectTo}`
 }
 
 /** Signs out the current Supabase Auth session. */
