@@ -29,8 +29,10 @@ create table if not exists public.profiles (
 alter table public.profiles enable row level security;
 
 drop policy if exists "Profiles are viewable by everyone" on public.profiles;
-create policy "Profiles are viewable by everyone"
+drop policy if exists "Authenticated users can view profiles" on public.profiles;
+create policy "Authenticated users can view profiles"
   on public.profiles for select
+  to authenticated
   using (true);
 
 drop policy if exists "Users can insert own profile" on public.profiles;
@@ -301,11 +303,19 @@ create policy "Creators or members can add conversation members"
   on public.conversation_members for insert
   to authenticated
   with check (
-    user_id = auth.uid()
-    or public.is_conversation_member(conversation_id)
+    public.is_conversation_member(conversation_id)
     or exists (
       select 1 from public.conversations c
-      where c.id = conversation_members.conversation_id and c.created_by = auth.uid()
+      where c.id = conversation_members.conversation_id
+        and c.created_by = auth.uid()
+    )
+    or exists (
+      select 1 from public.conversations c
+      join public.project_requests r on r.project_id = c.project_id
+      where c.id = conversation_members.conversation_id
+        and r.user_id = auth.uid()
+        and r.status = 'accepted'
+        and conversation_members.user_id = auth.uid()
     )
   );
 
@@ -341,7 +351,13 @@ create policy "Members can update messages for reactions or delete"
 -- ----------------------------------------------------------------------------
 grant usage on schema public to anon, authenticated;
 
-grant select on public.profiles to anon;
+drop policy if exists "Members can update conversations" on public.conversations;
+create policy "Members can update conversations"
+  on public.conversations for update
+  to authenticated
+  using (created_by = auth.uid() or public.is_conversation_member(id))
+  with check (created_by = auth.uid() or public.is_conversation_member(id));
+
 grant select, insert, update on public.profiles to authenticated;
 
 grant select on public.projects to anon;
@@ -349,7 +365,7 @@ grant select, insert, update, delete on public.projects to authenticated;
 
 grant select, insert, update, delete on public.project_requests to authenticated;
 grant select, insert, delete on public.team_invites to authenticated;
-grant select, insert on public.conversations to authenticated;
+grant select, insert, update on public.conversations to authenticated;
 grant select, insert, update on public.conversation_members to authenticated;
 grant select, insert, update on public.messages to authenticated;
 

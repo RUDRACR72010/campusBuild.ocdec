@@ -199,7 +199,8 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
   if (!isSupabaseConfigured()) return null
   try {
     const filter = excludeUserId ? `&id=neq.${encodeURIComponent(excludeUserId)}` : ''
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=*&order=updated_at.desc${filter}`, {
+    const cols = 'id,name,username,college,skills,bio,github_url,linkedin_url,portfolio_url,year_branch,avatar_url,availability'
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=${cols}&order=updated_at.desc${filter}`, {
       method: 'GET',
       headers: getHeaders(),
     })
@@ -210,7 +211,7 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
       name: p.name || 'Student',
       handle: p.username || 'student',
       college: p.college || 'Your College',
-      year: 'Student Builder',
+      year: p.year_branch || 'Student Builder',
       avatar: p.avatar_url || '',
       skills: Array.isArray(p.skills) && p.skills.length > 0 ? p.skills : ['Frontend'],
       bio: p.bio || 'Open to collaborating on real student projects.',

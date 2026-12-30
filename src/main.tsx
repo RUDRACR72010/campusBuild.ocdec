@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion } from 'motion/react'
 import './index.css'
@@ -13,13 +13,15 @@ import {
   saveSessionTokens,
   supabaseFetchUser,
   supabaseGetSessionUser,
+  supabaseRefreshSession,
   supabaseUpdatePassword,
 } from './lib/supabaseAuth'
 import { Logo } from './signup-flow-web/parts'
-import { Dashboard } from './dashboard/Dashboard'
 import { MobileAuth } from './components/MobileAuth'
 import { LandingPage } from './components/LandingPage'
 import type { DashboardTab } from './dashboard/data'
+
+const Dashboard = lazy(() => import('./dashboard/Dashboard').then((m) => ({ default: m.Dashboard })))
 
 const SESSION_KEY = 'cb_session_v1'
 
@@ -247,12 +249,35 @@ function App() {
     saveSession(next)
   }
 
+  // Keep session alive automatically while the tab stays open (~45m refresh cadence)
+  useEffect(() => {
+    if (!isSupabaseConfigured() || !inDashboard) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void supabaseRefreshSession().then(({ unauthorized }) => {
+        if (unauthorized) {
+          clearToken()
+          saveSession(null)
+          setAccount(null)
+          setInDashboard(false)
+        }
+      })
+    }, 45 * 60 * 1000)
+    return () => window.clearInterval(timer)
+  }, [inDashboard])
+
   const handleLogout = () => {
     void logOut()
     saveSession(null)
     try {
-      localStorage.removeItem('cb_active_tab_v1')
-      localStorage.removeItem('cb_active_group_v1')
+      const keysToRemove: string[] = []
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('cb_') && k !== 'cb_local_accounts_v1') {
+          keysToRemove.push(k)
+        }
+      }
+      for (const k of keysToRemove) localStorage.removeItem(k)
     } catch {
       /* ignore */
     }
@@ -275,12 +300,20 @@ function App() {
           transition={{ duration: 0.25 }}
           style={{ width: '100vw', height: '100vh' }}
         >
-          <Dashboard
-            user={account}
-            initialTab={initialTab}
-            onUpdateUser={handleUpdateUser}
-            onLogout={handleLogout}
-          />
+          <Suspense
+            fallback={
+              <div className="grid h-screen w-screen place-items-center bg-[#f1f5f9] text-sm font-medium text-slate-500">
+                Loading CampusBuild…
+              </div>
+            }
+          >
+            <Dashboard
+              user={account}
+              initialTab={initialTab}
+              onUpdateUser={handleUpdateUser}
+              onLogout={handleLogout}
+            />
+          </Suspense>
         </motion.div>
       ) : !showAuth ? (
         <motion.div

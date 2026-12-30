@@ -152,16 +152,28 @@ export function TeamWorkspace({
   }
 
   const moveTask = (taskId: string, status: ProjectTaskItem['status']) => {
+    const prevTasks = tasks
     setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status } : t)))
     if (isLiveTasks) {
-      void dbUpdateProjectTaskStatus(taskId, status)
+      void dbUpdateProjectTaskStatus(taskId, status).then((ok) => {
+        if (!ok) {
+          setTasks(prevTasks)
+          onNotify('Could not update task status. Please try again.')
+        }
+      })
     }
   }
 
   const removeTask = (taskId: string) => {
+    const prevTasks = tasks
     setTasks((prev) => prev.filter((t) => t.id !== taskId))
     if (isLiveTasks) {
-      void dbDeleteProjectTask(taskId)
+      void dbDeleteProjectTask(taskId).then((ok) => {
+        if (!ok) {
+          setTasks(prevTasks)
+          onNotify('Could not delete task. Please try again.')
+        }
+      })
     }
   }
 
