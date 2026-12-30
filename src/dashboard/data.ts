@@ -95,7 +95,10 @@ export interface TeammateItem {
   skills: string[]
   bio: string
   projects: number
-  availability: 'Open to team up' | 'Weekends only'
+  availability: 'Open to team up' | 'Weekends only' | 'Busy right now'
+  githubUrl?: string
+  linkedinUrl?: string
+  portfolioUrl?: string
 }
 
 export const INITIAL_PROJECTS: ProjectItem[] = [

@@ -15,13 +15,16 @@ import {
   dbFetchInvitedIds,
   dbFetchMyRequests,
   dbFetchProfile,
+  dbFetchProjectInvitations,
   dbFetchProjects,
   dbGetCurrentUserId,
   dbRemoveTeamInvite,
   dbRequestJoinProject,
   dbRespondToFriendRequest,
+  dbRespondToProjectInvitation,
   dbRespondToRequest,
   dbSendMessage,
+  dbSendProjectInvitation,
   dbSendTeamInvite,
   dbUpdateMessage,
   dbUpdateProjectMembersCount,
@@ -31,6 +34,7 @@ import {
   type FriendRequestItem,
   type IncomingJoinRequest,
   type MessageRow,
+  type ProjectInvitationItem,
 } from '../lib/supabaseDb'
 import { getSupabaseClient } from '../lib/supabaseClient'
 import { isSupabaseConfigured } from '../lib/supabaseAuth'
@@ -39,6 +43,8 @@ import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatG
 import { GroupChat } from './GroupChat'
 import { TeamWorkspace } from './TeamWorkspace'
 import { AdminPanel } from './AdminPanel'
+import { StudentProfileModal } from './StudentProfileModal'
+import { InviteToProjectModal } from './InviteToProjectModal'
 import { isAdminEmail } from '../lib/supabaseAdmin'
 import {
   BellIcon,
@@ -225,6 +231,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [incomingRequests, setIncomingRequests] = useState<IncomingJoinRequest[]>([])
   const [incomingFriends, setIncomingFriends] = useState<FriendRequestItem[]>([])
   const [friendIds, setFriendIds] = useState<string[]>([])
+  const [incomingProjectInvites, setIncomingProjectInvites] = useState<ProjectInvitationItem[]>([])
+  const [sentProjectInviteKeys, setSentProjectInviteKeys] = useState<string[]>([])
+  const [viewingStudent, setViewingStudent] = useState<TeammateItem | null>(null)
+  const [invitingStudent, setInvitingStudent] = useState<TeammateItem | null>(null)
   const [editCollege, setEditCollege] = useState(user.college)
   const [editSkills, setEditSkills] = useState<string[]>(user.skills)
   const [editBio, setEditBio] = useState('Building real-world student projects and looking to collaborate across colleges.')
@@ -276,13 +286,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         return
       }
       const myIds = (remoteProjects ?? []).filter((p) => p.isMine).map((p) => p.id)
-      const [myReqs, invIds, profile, convs, incoming, friendData] = await Promise.all([
+      const [myReqs, invIds, profile, convs, incoming, friendData, projInvData] = await Promise.all([
         dbFetchMyRequests(uid),
         dbFetchInvitedIds(uid),
         dbFetchProfile(uid),
         dbFetchConversations(uid, PROJECT_COVERS),
         dbFetchIncomingRequests(myIds),
         dbFetchFriendData(uid),
+        dbFetchProjectInvitations(uid),
       ])
       if (cancelled) return
       if (myReqs) {
@@ -296,6 +307,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         setFriendIds(friendData.friendIds)
       }
       if (incoming) setIncomingRequests(incoming)
+      if (projInvData) {
+        setIncomingProjectInvites(projInvData.incoming)
+        setSentProjectInviteKeys(projInvData.sentIds)
+      }
       if (convs !== null) {
         setGroups(convs)
         setActiveGroupId((cur) => {
@@ -347,6 +362,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const groupsRef = useRef<ChatGroup[]>([])
   const seenFriendReqIdsRef = useRef<Set<string>>(new Set())
   const seenJoinReqIdsRef = useRef<Set<string>>(new Set())
+  const seenProjectInvIdsRef = useRef<Set<string>>(new Set())
   const hasHydratedRefs = useRef(false)
 
   useEffect(() => {
@@ -363,6 +379,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       hasHydratedRefs.current = true
       seenFriendReqIdsRef.current = new Set(incomingFriends.map((f) => f.id))
       seenJoinReqIdsRef.current = new Set(incomingRequests.map((r) => r.id))
+      seenProjectInvIdsRef.current = new Set(incomingProjectInvites.map((i) => i.id))
       return
     }
     if (!hasHydratedRefs.current) return
@@ -378,7 +395,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         notify(`🚀 ${r.applicantName} requested to join your project!`, { target: 'teams' })
       }
     }
-  }, [hydrating, incomingFriends, incomingRequests])
+    for (const inv of incomingProjectInvites) {
+      if (!seenProjectInvIdsRef.current.has(inv.id)) {
+        seenProjectInvIdsRef.current.add(inv.id)
+        notify(`🤝 ${inv.fromName} invited you to join ${inv.projectTitle}!`, { target: 'teams' })
+      }
+    }
+  }, [hydrating, incomingFriends, incomingRequests, incomingProjectInvites])
 
   // Subscribe to Supabase Realtime for live messages, new projects, DMs & friend/join requests
   useEffect(() => {
@@ -505,6 +528,17 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       )
       .on(
         'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_invitations' },
+        () => {
+          void dbFetchProjectInvitations(supabaseUserId).then((res) => {
+            if (!res) return
+            setIncomingProjectInvites(res.incoming)
+            setSentProjectInviteKeys(res.sentIds)
+          })
+        },
+      )
+      .on(
+        'postgres_changes',
         { event: '*', schema: 'public', table: 'conversations' },
         refreshConvs,
       )
@@ -543,6 +577,11 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       if (!myReqs) return
       setRequestedIds(myReqs.filter((r) => r.status === 'pending').map((r) => r.projectId))
       setAcceptedProjectIds(myReqs.filter((r) => r.status === 'accepted').map((r) => r.projectId))
+    })
+    void dbFetchProjectInvitations(supabaseUserId).then((res) => {
+      if (!res) return
+      setIncomingProjectInvites(res.incoming)
+      setSentProjectInviteKeys(res.sentIds)
     })
   }, [tab, isLiveDb, supabaseUserId, myProjectCount])
 
@@ -668,6 +707,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       setSelectedProject(null)
       setWorkspaceProject(null)
       setShowPostModal(false)
+      setViewingStudent(null)
+      setInvitingStudent(null)
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -794,6 +835,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         target: 'teammates',
       })
     }
+    for (const inv of incomingProjectInvites) {
+      items.push({
+        id: `pinv-${inv.id}`,
+        title: `${inv.fromName} invited you to ${inv.projectTitle}`,
+        subtitle: inv.projectCollege || 'Open My Teams to respond',
+        target: 'teams',
+      })
+    }
     for (const g of groups.filter((x) => x.unread > 0)) {
       items.push({
         id: `msg-${g.id}`,
@@ -804,7 +853,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       })
     }
     return items
-  }, [incomingRequests, acceptedProjectIds, incomingFriends, projects, groups])
+  }, [incomingRequests, acceptedProjectIds, incomingFriends, incomingProjectInvites, projects, groups])
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !seenNotifIds.includes(n.id)).length,
@@ -1126,6 +1175,43 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     } else {
       notify(`Friend request from ${req.name} declined`)
     }
+  }
+
+  const handleSendProjectInvite = async (project: ProjectItem, student: TeammateItem, note: string): Promise<boolean> => {
+    const key = `${project.id}:${student.id}`
+    if (!supabaseUserId || !isLiveDb) {
+      setSentProjectInviteKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
+      notify(`Invitation sent to ${student.name}!`)
+      return true
+    }
+    const { ok, error } = await dbSendProjectInvitation(project.id, supabaseUserId, student.id, note)
+    if (!ok) {
+      notify(error || 'Could not send project invitation. Run supabase/project-invitations.sql once.')
+      return false
+    }
+    setSentProjectInviteKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
+    notify(`Invited ${student.name} to ${project.title}!`)
+    return true
+  }
+
+  const handleRespondProjectInvite = async (inv: ProjectInvitationItem, status: 'accepted' | 'declined') => {
+    setIncomingProjectInvites((prev) => prev.filter((x) => x.id !== inv.id))
+    if (supabaseUserId && isLiveDb) {
+      const ok = await dbRespondToProjectInvitation(inv.id, status, inv.projectId, supabaseUserId)
+      if (!ok) {
+        setIncomingProjectInvites((prev) => [inv, ...prev])
+        notify('Could not update invitation. Please try again.')
+        return
+      }
+      if (status === 'accepted') {
+        setAcceptedProjectIds((prev) => (prev.includes(inv.projectId) ? prev : [...prev, inv.projectId]))
+        const refreshed = await dbFetchConversations(supabaseUserId, PROJECT_COVERS)
+        if (refreshed !== null) setGroups(refreshed)
+        notify(`You joined ${inv.projectTitle}! Open Workspace or Group Chat.`)
+        return
+      }
+    }
+    notify(status === 'accepted' ? `You joined ${inv.projectTitle}!` : `Invitation declined`)
   }
 
   const startFriendChat = async (friend: TeammateItem) => {
@@ -2028,11 +2114,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                         {connectedTeammates.map((t) => (
                           <div key={t.id} className="cb-card p-5 flex flex-col">
-                            <div className="flex items-start gap-3.5">
+                            <div
+                              className="flex items-start gap-3.5 cursor-pointer"
+                              onClick={() => setViewingStudent(t)}
+                            >
                               <Avatar src={t.avatar} name={t.name} size={50} />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="su-display truncate text-[16px] font-bold">{t.name}</span>
+                                  <span className="su-display truncate text-[16px] font-bold hover:text-[#2563EB]">{t.name}</span>
                                   <VerifiedIcon size={15} />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
@@ -2070,14 +2159,26 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                             </div>
                             <div className="mt-auto pt-4 mt-4 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--cb-line)' }}>
                               <span className="text-[11.5px] font-semibold text-emerald-700">✓ Connected</span>
-                              <button
-                                type="button"
-                                className="cb-btn-primary shrink-0"
-                                style={{ height: 34, padding: '0 13px', fontSize: 12.5, background: '#16a34a' }}
-                                onClick={() => void startFriendChat(t)}
-                              >
-                                <MessageIcon size={13} /> Message
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                {myProjects.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="cb-btn-ghost shrink-0"
+                                    style={{ height: 34, padding: '0 10px', fontSize: 12 }}
+                                    onClick={() => setInvitingStudent(t)}
+                                  >
+                                    Invite
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="cb-btn-primary shrink-0"
+                                  style={{ height: 34, padding: '0 13px', fontSize: 12.5, background: '#16a34a' }}
+                                  onClick={() => void startFriendChat(t)}
+                                >
+                                  <MessageIcon size={13} /> Message
+                                </button>
+                              </div>
                             </div>
                           </div>
                         ))}
@@ -2092,11 +2193,14 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                         const isFriend = friendIds.includes(t.id)
                         return (
                           <div key={t.id} className="cb-card p-5 flex flex-col">
-                            <div className="flex items-start gap-3.5">
+                            <div
+                              className="flex items-start gap-3.5 cursor-pointer"
+                              onClick={() => setViewingStudent(t)}
+                            >
                               <Avatar src={t.avatar} name={t.name} size={52} />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="su-display truncate text-[16px] font-bold">{t.name}</span>
+                                  <span className="su-display truncate text-[16px] font-bold hover:text-[#2563EB]">{t.name}</span>
                                   <VerifiedIcon size={15} />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
@@ -2202,6 +2306,63 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   transition={{ duration: 0.22 }}
                   className="mx-auto max-w-[960px] space-y-8"
                 >
+                  {incomingProjectInvites.length > 0 && (
+                    <section>
+                      <h2 className="su-display text-[17px] font-bold mb-3.5">
+                        Project Invitations ({incomingProjectInvites.length})
+                      </h2>
+                      <div className="space-y-3">
+                        {incomingProjectInvites.map((inv) => (
+                          <div key={inv.id} className="cb-card p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <img
+                                src={inv.projectImage || PROJECT_COVERS[0]!}
+                                alt={inv.projectTitle}
+                                className="h-14 w-20 rounded-xl object-cover shrink-0 bg-slate-100"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="su-display text-[15px] font-bold truncate">{inv.projectTitle}</span>
+                                  <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold" style={{ background: 'rgba(99,102,241,0.1)', color: '#4338ca' }}>
+                                    Invited by {inv.fromName}
+                                  </span>
+                                </div>
+                                {inv.projectCollege && (
+                                  <div className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                                    {inv.projectCollege}
+                                  </div>
+                                )}
+                                {inv.note && (
+                                  <p className="mt-1 text-[12.5px]" style={{ color: 'var(--cb-ink-2)' }}>
+                                    “{inv.note}”
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                className="cb-btn-primary justify-center"
+                                style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                onClick={() => void handleRespondProjectInvite(inv, 'accepted')}
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                className="cb-btn-ghost justify-center"
+                                style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                                onClick={() => void handleRespondProjectInvite(inv, 'declined')}
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
                   <section>
                     <h2 className="su-display text-[17px] font-bold mb-3.5">
                       Incoming Join Requests ({incomingRequests.filter((r) => r.status === 'pending').length})
@@ -2731,6 +2892,39 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               </div>
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Student Profile Modal */}
+      <AnimatePresence>
+        {viewingStudent && (
+          <StudentProfileModal
+            student={viewingStudent}
+            projects={projects}
+            isSameCollege={isSameCollege(viewingStudent.college)}
+            showCollegeBadge={Boolean(hasRealCollege && viewingStudent.college.trim().toLowerCase() !== 'your college')}
+            isConnected={friendIds.includes(viewingStudent.id)}
+            isRequested={invitedIds.includes(viewingStudent.id)}
+            canInviteToProject={myProjects.length > 0}
+            onClose={() => setViewingStudent(null)}
+            onConnect={() => toggleInvite(viewingStudent.id, viewingStudent.name)}
+            onMessage={() => void startFriendChat(viewingStudent)}
+            onInviteToProject={() => setInvitingStudent(viewingStudent)}
+            onOpenProject={(p) => setSelectedProject(p)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Invite Student to Project Modal */}
+      <AnimatePresence>
+        {invitingStudent && (
+          <InviteToProjectModal
+            student={invitingStudent}
+            myProjects={myProjects}
+            sentInviteKeys={sentProjectInviteKeys}
+            onClose={() => setInvitingStudent(null)}
+            onSendInvite={handleSendProjectInvite}
+          />
         )}
       </AnimatePresence>
 

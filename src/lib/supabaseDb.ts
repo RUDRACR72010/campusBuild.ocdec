@@ -216,7 +216,13 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
       skills: Array.isArray(p.skills) && p.skills.length > 0 ? p.skills : ['Frontend'],
       bio: p.bio || 'Open to collaborating on real student projects.',
       projects: 0,
-      availability: p.availability === 'Weekends only' ? 'Weekends only' : 'Open to team up',
+      availability:
+        p.availability === 'Weekends only' || p.availability === 'Busy right now'
+          ? p.availability
+          : 'Open to team up',
+      githubUrl: p.github_url || '',
+      linkedinUrl: p.linkedin_url || '',
+      portfolioUrl: p.portfolio_url || '',
     }))
   } catch {
     return null
@@ -968,6 +974,168 @@ export async function dbDeleteProjectTask(taskId: string): Promise<boolean> {
       headers: getHeaders(undefined, 'return=minimal'),
     })
     return res.ok
+  } catch {
+    return false
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Project Invitations (Owner -> Student)
+// ----------------------------------------------------------------------------
+
+export interface ProjectInvitationItem {
+  id: string
+  projectId: string
+  fromUserId: string
+  toUserId: string
+  note: string
+  status: 'pending' | 'accepted' | 'declined'
+  createdAt: string
+  projectTitle: string
+  projectCollege: string
+  projectImage: string | null
+  fromName: string
+  fromCollege: string
+  fromAvatar: string | null
+}
+
+export async function dbFetchProjectInvitations(
+  userId: string,
+): Promise<{ incoming: ProjectInvitationItem[]; sentIds: string[] } | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_invitations?or=(to_user_id.eq.${encodeURIComponent(userId)},from_user_id.eq.${encodeURIComponent(userId)})&select=*&order=created_at.desc`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as {
+      id: string
+      project_id: string
+      from_user_id: string
+      to_user_id: string
+      note: string
+      status: 'pending' | 'accepted' | 'declined'
+      created_at: string
+    }[]
+    if (rows.length === 0) return { incoming: [], sentIds: [] }
+
+    const projectIds = Array.from(new Set(rows.map((r) => r.project_id)))
+    const senderIds = Array.from(new Set(rows.map((r) => r.from_user_id)))
+
+    const [projRes, profRes] = await Promise.all([
+      fetch(
+        `${SUPABASE_URL}/rest/v1/projects?id=in.(${projectIds.map(encodeURIComponent).join(',')})&select=id,title,college,image`,
+        { method: 'GET', headers: getHeaders() },
+      ),
+      fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=in.(${senderIds.map(encodeURIComponent).join(',')})&select=id,name,college,avatar_url`,
+        { method: 'GET', headers: getHeaders() },
+      ),
+    ])
+
+    const projMap = new Map<string, { title: string; college: string; image: string | null }>()
+    if (projRes.ok) {
+      const pRows = (await projRes.json()) as { id: string; title: string; college: string; image: string | null }[]
+      for (const p of pRows) projMap.set(p.id, { title: p.title, college: p.college, image: p.image })
+    }
+
+    const profMap = new Map<string, { name: string; college: string; avatar_url: string | null }>()
+    if (profRes.ok) {
+      const uRows = (await profRes.json()) as { id: string; name: string; college: string; avatar_url: string | null }[]
+      for (const u of uRows) profMap.set(u.id, { name: u.name, college: u.college, avatar_url: u.avatar_url })
+    }
+
+    const incoming: ProjectInvitationItem[] = []
+    const sentIds: string[] = []
+    for (const r of rows) {
+      if (r.to_user_id === userId && r.status === 'pending') {
+        const proj = projMap.get(r.project_id)
+        const sender = profMap.get(r.from_user_id)
+        incoming.push({
+          id: r.id,
+          projectId: r.project_id,
+          fromUserId: r.from_user_id,
+          toUserId: r.to_user_id,
+          note: r.note || '',
+          status: r.status,
+          createdAt: r.created_at,
+          projectTitle: proj?.title || 'Project',
+          projectCollege: proj?.college || '',
+          projectImage: proj?.image ?? null,
+          fromName: sender?.name || 'Project Lead',
+          fromCollege: sender?.college || '',
+          fromAvatar: sender?.avatar_url ?? null,
+        })
+      }
+      if (r.from_user_id === userId && r.status === 'pending') {
+        sentIds.push(`${r.project_id}:${r.to_user_id}`)
+      }
+    }
+    return { incoming, sentIds }
+  } catch {
+    return null
+  }
+}
+
+export async function dbSendProjectInvitation(
+  projectId: string,
+  fromUserId: string,
+  toUserId: string,
+  note: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !loadToken()) return { ok: false, error: 'Not signed in' }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_invitations`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+      body: JSON.stringify({
+        project_id: projectId,
+        from_user_id: fromUserId,
+        to_user_id: toUserId,
+        note: note.trim(),
+        status: 'pending',
+      }),
+    })
+    if (!res.ok) {
+      const msg = await res.text().catch(() => `HTTP ${res.status}`)
+      return { ok: false, error: msg || `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
+  }
+}
+
+export async function dbRespondToProjectInvitation(
+  inviteId: string,
+  status: 'accepted' | 'declined',
+  projectId?: string,
+  userId?: string,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_invitations?id=eq.${encodeURIComponent(inviteId)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ status }),
+    })
+    if (!res.ok) return false
+    if (status === 'accepted' && projectId && userId) {
+      // Ensure accepted invitee also has an accepted project_requests row so Team Workspace RLS grants access
+      await fetch(`${SUPABASE_URL}/rest/v1/project_requests`, {
+        method: 'POST',
+        headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+        body: JSON.stringify({
+          project_id: projectId,
+          user_id: userId,
+          note: 'Accepted project invitation',
+          status: 'accepted',
+        }),
+      }).catch(() => undefined)
+      await dbAddMemberToConversation(projectId, userId, 'Member').catch(() => undefined)
+    }
+    return true
   } catch {
     return false
   }
