@@ -19,6 +19,7 @@ import {
   dbFetchProfile,
   dbFetchProjectInvitations,
   dbFetchProjects,
+  dbFetchProjectTasks,
   dbGetCurrentUserId,
   dbRemoveTeamInvite,
   dbRequestJoinProject,
@@ -42,7 +43,7 @@ import {
 import { getSupabaseClient } from '../lib/supabaseClient'
 import { isSupabaseConfigured } from '../lib/supabaseAuth'
 import { uploadCampusImage } from '../lib/supabaseStorage'
-import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type HackathonItem, type ProjectItem, type TeammateItem } from './data'
+import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type HackathonItem, type ProjectItem, type ProjectTaskItem, type TeammateItem } from './data'
 import { GroupChat } from './GroupChat'
 import { TeamWorkspace } from './TeamWorkspace'
 import { AdminPanel } from './AdminPanel'
@@ -50,6 +51,7 @@ import { StudentProfileModal } from './StudentProfileModal'
 import { InviteToProjectModal } from './InviteToProjectModal'
 import { HackathonsView } from './HackathonsView'
 import { AchievementsPanel } from './AchievementsPanel'
+import { StudentHomeDashboard } from './StudentHomeDashboard'
 import { isAdminEmail } from '../lib/supabaseAdmin'
 import {
   BellIcon,
@@ -118,6 +120,7 @@ function Avatar({ src, name, size = 36 }: { src: string | null; name: string; si
 }
 
 const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof CompassIcon }[] = [
+  { id: 'home', label: 'Dashboard', icon: UserIcon },
   { id: 'discover', label: 'Discover Projects', icon: CompassIcon },
   { id: 'teammates', label: 'Find Teammates', icon: UsersIcon },
   { id: 'teams', label: 'My Teams', icon: LayersIcon },
@@ -129,7 +132,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [tab, setTab] = useState<DashboardTab>(() => {
     try {
       const saved = localStorage.getItem('cb_active_tab_v1') as DashboardTab | null
-      const valid: DashboardTab[] = ['discover', 'teammates', 'teams', 'messages', 'hackathons', 'profile', 'admin']
+      const valid: DashboardTab[] = ['home', 'discover', 'teammates', 'teams', 'messages', 'hackathons', 'profile', 'admin']
       if (saved && valid.includes(saved)) return saved
     } catch {
       /* ignore */
@@ -245,6 +248,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [hackathons, setHackathons] = useState<HackathonItem[]>([])
   const [registeredHackIds, setRegisteredHackIds] = useState<string[]>([])
   const [hackRegCounts, setHackRegCounts] = useState<Record<string, number>>({})
+  const [tasksByProject, setTasksByProject] = useState<Record<string, ProjectTaskItem[]>>({})
   const [editCollege, setEditCollege] = useState(user.college)
   const [editSkills, setEditSkills] = useState<string[]>(user.skills)
   const [editBio, setEditBio] = useState('Building real-world student projects and looking to collaborate across colleges.')
@@ -827,6 +831,49 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     () => projects.filter((p) => !p.isMine && acceptedProjectIds.includes(p.id)),
     [projects, acceptedProjectIds],
   )
+  const activeProjectIdsKey = useMemo(
+    () => [...myProjects, ...joinedProjects].map((p) => p.id).sort().join('|'),
+    [myProjects, joinedProjects],
+  )
+
+  // Keep tasksByProject synced for Student Home Dashboard + AI Mentor
+  useEffect(() => {
+    const activeIds = activeProjectIdsKey ? activeProjectIdsKey.split('|') : []
+    if (activeIds.length === 0) return
+    let cancelled = false
+    // Seed immediately from localStorage cache so dashboard feels instant
+    const cached: Record<string, ProjectTaskItem[]> = {}
+    for (const pid of activeIds) {
+      try {
+        const raw = localStorage.getItem(`cb_tasks_${pid}`)
+        if (raw) cached[pid] = JSON.parse(raw) as ProjectTaskItem[]
+      } catch {
+        /* ignore */
+      }
+    }
+    if (Object.keys(cached).length > 0) {
+      setTasksByProject((prev) => ({ ...cached, ...prev }))
+    }
+    if (!isLiveDb || !supabaseUserId) return
+    void Promise.all(
+      activeIds.map(async (pid) => {
+        const list = await dbFetchProjectTasks(pid)
+        return [pid, list] as const
+      }),
+    ).then((pairs) => {
+      if (cancelled) return
+      setTasksByProject((prev) => {
+        const next = { ...prev }
+        for (const [pid, list] of pairs) {
+          if (list !== null) next[pid] = list
+        }
+        return next
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activeProjectIdsKey, isLiveDb, supabaseUserId, workspaceProject])
   const requestedProjects = useMemo(
     () => projects.filter((p) => requestedIds.includes(p.id) && !acceptedProjectIds.includes(p.id)),
     [projects, requestedIds, acceptedProjectIds],
@@ -1453,6 +1500,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   }
 
   const headers: Record<DashboardTab, [string, string]> = {
+    home: [`Welcome back, ${user.name.trim().split(/\s+/)[0] || 'Builder'}`, 'Track your project progress, pending tasks, deadlines, team workload, and ask your AI Mentor.'],
     discover: ['Discover Projects', 'Find open student ideas matching your skills across colleges.'],
     teammates: ['Find Teammates', 'Connect with verified builders for your project or next hackathon.'],
     teams: ['My Teams', 'Manage your posted project ideas and pending join requests.'],
@@ -1750,6 +1798,32 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               )}
             </div>
             <AnimatePresence mode="wait">
+              {tab === 'home' && (
+                <motion.div
+                  key="home"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22 }}
+                >
+                  <StudentHomeDashboard
+                    userName={user.name}
+                    myProjects={myProjects}
+                    joinedProjects={joinedProjects}
+                    tasksByProject={tasksByProject}
+                    joinedHackathons={hackathons.filter((h) => registeredHackIds.includes(h.id))}
+                    pendingJoinCount={incomingRequests.filter((r) => r.status === 'pending').length}
+                    pendingFriendCount={incomingFriends.length}
+                    pendingProjectInviteCount={incomingProjectInvites.length}
+                    unreadMessagesCount={totalUnread}
+                    onOpenWorkspace={(p) => setWorkspaceProject(p)}
+                    onOpenChat={(p) => openProjectChat(p)}
+                    onPostIdea={() => setShowPostModal(true)}
+                    onGoToTab={(target) => setTab(target)}
+                  />
+                </motion.div>
+              )}
+
               {tab === 'discover' && (
                 <motion.div
                   key="discover"
@@ -2896,8 +2970,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       {/* Mobile Bottom Navigation Bar */}
       <nav className="cb-bottom-nav" aria-label="Mobile navigation">
         {[
+          { id: 'home' as DashboardTab, short: 'Home', icon: UserIcon },
           { id: 'discover' as DashboardTab, short: 'Discover', icon: CompassIcon },
-          { id: 'teammates' as DashboardTab, short: 'Teammates', icon: UsersIcon },
+          { id: 'teammates' as DashboardTab, short: 'People', icon: UsersIcon },
           { id: 'teams' as DashboardTab, short: 'Teams', icon: LayersIcon },
           { id: 'messages' as DashboardTab, short: 'Chats', icon: MessageIcon },
         ].map(({ id, short, icon: Icon }) => {

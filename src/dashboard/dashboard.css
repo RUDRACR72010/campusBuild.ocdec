@@ -720,7 +720,7 @@
 
   .cb-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     height: 64px;
     flex-shrink: 0;
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));

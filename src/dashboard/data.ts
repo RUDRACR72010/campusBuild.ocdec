@@ -9,7 +9,7 @@ import pHackathon from '../signup-flow-web/assets/project-hackathon.jpg'
 import pPlacement from '../signup-flow-web/assets/project-placement.jpg'
 import pMessMate from '../signup-flow-web/assets/project-messmate.jpg'
 
-export type DashboardTab = 'discover' | 'teammates' | 'teams' | 'messages' | 'hackathons' | 'profile' | 'admin'
+export type DashboardTab = 'home' | 'discover' | 'teammates' | 'teams' | 'messages' | 'hackathons' | 'profile' | 'admin'
 
 export interface HackathonItem {
   id: string

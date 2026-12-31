@@ -148,7 +148,7 @@ function App() {
   const [account, setAccount] = useState<AccountResult | null>(() => loadSession())
   const [inDashboard, setInDashboard] = useState<boolean>(() => !!loadSession())
   const [showAuth, setShowAuth] = useState<boolean>(false)
-  const [initialTab, setInitialTab] = useState<DashboardTab>('discover')
+  const [initialTab, setInitialTab] = useState<DashboardTab>('home')
 
   // Handle Google OAuth redirect (#access_token=...)
   useEffect(() => {
@@ -178,7 +178,7 @@ function App() {
       }
       saveSession(acc)
       setAccount(acc)
-      setInitialTab('discover')
+      setInitialTab('home')
       setInDashboard(true)
       window.history.replaceState(null, '', window.location.pathname)
     })
