@@ -314,7 +314,7 @@ export function CommunityHub({
                       <h3 className="su-display mt-1.5 text-[16.5px] font-bold leading-snug">{p.title}</h3>
                       {p.body && (
                         <p className="mt-1.5 text-[13.5px] leading-relaxed whitespace-pre-line" style={{ color: 'var(--cb-ink-2)' }}>
-                          {p.body}
+                          {p.body.replace(/\\n/g, '\n')}
                         </p>
                       )}
                     </div>

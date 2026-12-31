@@ -23,13 +23,13 @@
 
 /* Top Navbar */
 .cb-navbar {
-  height: 64px;
+  height: 62px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 16px;
+  gap: 8px;
+  padding: 0 12px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -42,7 +42,7 @@
 .cb-nav-dock {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   padding: 3px;
   border-radius: 999px;
   background: #f1f5f9;
@@ -61,11 +61,11 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 34px;
-  padding: 0 10px;
+  gap: 4.5px;
+  height: 32px;
+  padding: 0 8.5px;
   border-radius: 999px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 550;
   color: var(--cb-ink-2);
   cursor: pointer;
@@ -146,7 +146,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 64px);
+  height: calc(100dvh - 62px);
   overflow: hidden;
 }
 
@@ -166,12 +166,12 @@
 .cb-search {
   display: flex;
   align-items: center;
-  gap: 7px;
-  flex: 1 1 120px;
-  min-width: 105px;
-  max-width: 180px;
-  height: 36px;
-  padding: 0 10px 0 12px;
+  gap: 6px;
+  flex: 1 1 95px;
+  min-width: 85px;
+  max-width: 145px;
+  height: 34px;
+  padding: 0 8px 0 10px;
   border-radius: 999px;
   background: var(--cb-field);
   border: 1px solid var(--cb-line-2);

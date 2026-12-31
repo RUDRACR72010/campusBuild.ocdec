@@ -1537,7 +1537,7 @@ export async function dbFetchCommunityPosts(
         authorAvatar: p.author_avatar ?? null,
         topic: p.topic || 'General',
         title: p.title,
-        body: p.body || '',
+        body: (p.body || '').replace(/\\n/g, '\n'),
         createdAt: p.created_at,
       })),
       counts,

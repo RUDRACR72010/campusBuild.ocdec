@@ -1876,7 +1876,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               aria-label="Profile menu"
             >
               <Avatar src={user.photo} name={user.name} size={30} />
-              <span className="hidden xl:inline max-w-[96px] truncate">
+              <span className="hidden 2xl:inline max-w-[96px] truncate">
                 {user.name.split(' ')[0]}
               </span>
             </button>
