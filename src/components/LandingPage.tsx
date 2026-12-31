@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Logo } from '../signup-flow-web/parts'
 import pCampusMap from '../signup-flow-web/assets/project-campus-map.jpg'
@@ -364,33 +365,8 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
         </div>
       </section>
 
-      {/* 4 Simple Steps */}
-      <section id="how" className="mx-auto max-w-[1160px] px-4 sm:px-6 py-16 sm:py-20">
-        <div className="text-center max-w-[640px] mx-auto">
-          <div className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#2563EB]">
-            Simple Process
-          </div>
-          <h2 className="su-display mt-2 text-[30px] sm:text-[38px] leading-tight font-extrabold tracking-[-0.025em]">
-            From Solo to Squad in{' '}
-            <span className="text-[#2563EB]">Four Simple Steps</span>
-          </h2>
-        </div>
-
-        <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {STEPS.map((s) => (
-            <div key={s.num} className="relative rounded-2xl border border-slate-200/80 bg-white p-6 text-center shadow-xs">
-              <span className="inline-flex h-7 items-center rounded-full bg-[#2563EB] px-2.5 text-[11px] font-bold text-white">
-                {s.num}
-              </span>
-              <div className="mx-auto mt-3 grid h-12 w-12 place-items-center rounded-2xl bg-blue-50 text-[22px]">
-                {s.icon}
-              </div>
-              <h3 className="su-display mt-4 text-[16.5px] font-bold">{s.title}</h3>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">{s.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+      {/* 4 Simple Steps — Scroll-Driven Animated Roadmap */}
+      <RoadmapSteps />
 
       {/* Diverse Talents / Skills */}
       <section id="skills" className="bg-slate-50 border-y border-slate-200/70">
@@ -492,5 +468,204 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
         </div>
       </footer>
     </div>
+  )
+}
+
+function RoadmapSteps() {
+  const sectionRef = useRef<HTMLElement>(null)
+  const [progress, setProgress] = useState(0)
+
+  useEffect(() => {
+    const compute = () => {
+      const el = sectionRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const vh = window.innerHeight || 800
+      // Start drawing when section top reaches 82% of viewport, finish around 28%
+      const start = vh * 0.82
+      const end = vh * 0.28 - rect.height * 0.15
+      const raw = (start - rect.top) / Math.max(1, start - end)
+      setProgress(Math.max(0, Math.min(1, raw)))
+    }
+    compute()
+    window.addEventListener('scroll', compute, { passive: true, capture: true })
+    window.addEventListener('resize', compute, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', compute, true)
+      window.removeEventListener('resize', compute)
+    }
+  }, [])
+
+  const thresholds = [0.06, 0.34, 0.62, 0.88]
+
+  return (
+    <section ref={sectionRef} id="how" className="mx-auto max-w-[1160px] px-4 sm:px-6 py-16 sm:py-24">
+      <div className="text-center max-w-[640px] mx-auto">
+        <div className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-[#2563EB]">
+          Simple Process
+        </div>
+        <h2 className="su-display mt-2 text-[30px] sm:text-[38px] leading-tight font-extrabold tracking-[-0.025em]">
+          From Solo to Squad in{' '}
+          <span className="text-[#2563EB]">Four Simple Steps</span>
+        </h2>
+        <p className="mt-2.5 text-[14px] text-slate-500">
+          Scroll down to see how your idea turns into a live cross-college team.
+        </p>
+      </div>
+
+      {/* Desktop Horizontal Scroll-Connected Roadmap */}
+      <div className="hidden lg:block relative mt-14">
+        {/* Background track connecting centers of 01 -> 04 */}
+        <div className="relative h-10 mb-5">
+          <div
+            className="absolute top-1/2 -translate-y-1/2 h-1 rounded-full bg-slate-200"
+            style={{ left: '12.5%', right: '12.5%' }}
+          />
+          {/* Animated gradient fill line */}
+          <div
+            className="absolute top-1/2 -translate-y-1/2 h-1 rounded-full transition-all duration-150 ease-out"
+            style={{
+              left: '12.5%',
+              width: `${progress * 75}%`,
+              background: 'linear-gradient(90deg, #2563EB 0%, #6366F1 55%, #16A34A 100%)',
+              boxShadow: progress > 0.02 ? '0 0 14px rgba(37,99,235,0.45)' : 'none',
+            }}
+          />
+          {/* Glowing leading dot */}
+          {progress > 0.01 && progress < 0.99 && (
+            <div
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-white border-[3px] border-[#2563EB] shadow-md transition-all duration-150 ease-out"
+              style={{
+                left: `${12.5 + progress * 75}%`,
+                boxShadow: '0 0 0 6px rgba(37,99,235,0.18)',
+              }}
+            />
+          )}
+
+          {/* 4 Step Nodes */}
+          <div className="grid grid-cols-4 relative z-10 h-full">
+            {STEPS.map((s, idx) => {
+              const active = progress >= thresholds[idx]!
+              return (
+                <div key={s.num} className="grid place-items-center">
+                  <motion.span
+                    animate={{
+                      scale: active ? 1.12 : 0.95,
+                      backgroundColor: active ? (idx === 3 ? '#16A34A' : '#2563EB') : '#ffffff',
+                      color: active ? '#ffffff' : '#64748b',
+                      borderColor: active ? (idx === 3 ? '#16A34A' : '#2563EB') : '#cbd5e1',
+                    }}
+                    transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border-2 text-[12px] font-bold shadow-sm"
+                    style={{
+                      boxShadow: active
+                        ? idx === 3
+                          ? '0 0 0 6px rgba(22,163,74,0.16), 0 8px 18px -6px rgba(22,163,74,0.55)'
+                          : '0 0 0 6px rgba(37,99,235,0.16), 0 8px 18px -6px rgba(37,99,235,0.55)'
+                        : undefined,
+                    }}
+                  >
+                    {s.num}
+                  </motion.span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* 4 Connected Step Cards */}
+        <div className="grid grid-cols-4 gap-6">
+          {STEPS.map((s, idx) => {
+            const active = progress >= thresholds[idx]!
+            return (
+              <motion.div
+                key={s.num}
+                animate={{
+                  y: active ? 0 : 18,
+                  opacity: active ? 1 : 0.42,
+                }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="relative rounded-2xl border bg-white p-6 text-center transition-shadow"
+                style={{
+                  borderColor: active ? (idx === 3 ? 'rgba(22,163,74,0.4)' : 'rgba(37,99,235,0.35)') : 'rgba(15,23,42,0.08)',
+                  boxShadow: active
+                    ? idx === 3
+                      ? '0 18px 36px -18px rgba(22,163,74,0.28)'
+                      : '0 18px 36px -18px rgba(37,99,235,0.24)'
+                    : '0 4px 12px -6px rgba(15,23,42,0.06)',
+                }}
+              >
+                <div
+                  className="mx-auto grid h-12 w-12 place-items-center rounded-2xl text-[22px] transition-colors"
+                  style={{ background: active ? (idx === 3 ? '#dcfce7' : '#eff6ff') : '#f1f5f9' }}
+                >
+                  {s.icon}
+                </div>
+                <h3 className="su-display mt-4 text-[16.5px] font-bold">{s.title}</h3>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">{s.desc}</p>
+              </motion.div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Mobile / Tablet Vertical Scroll-Connected Roadmap */}
+      <div className="lg:hidden relative mt-12 pl-12">
+        {/* Background vertical line */}
+        <div className="absolute left-[18px] top-5 bottom-5 w-1 rounded-full bg-slate-200" />
+        {/* Animated gradient vertical line */}
+        <div
+          className="absolute left-[18px] top-5 w-1 rounded-full transition-all duration-150 ease-out"
+          style={{
+            height: `calc((100% - 40px) * ${progress})`,
+            background: 'linear-gradient(180deg, #2563EB 0%, #6366F1 55%, #16A34A 100%)',
+            boxShadow: progress > 0.02 ? '0 0 12px rgba(37,99,235,0.4)' : 'none',
+          }}
+        />
+
+        <div className="space-y-5">
+          {STEPS.map((s, idx) => {
+            const active = progress >= thresholds[idx]!
+            return (
+              <div key={s.num} className="relative">
+                {/* Node circle */}
+                <span
+                  className="absolute -left-[46px] top-5 inline-flex h-8 w-8 items-center justify-center rounded-full border-2 text-[11px] font-bold transition-all duration-300"
+                  style={{
+                    backgroundColor: active ? (idx === 3 ? '#16A34A' : '#2563EB') : '#ffffff',
+                    color: active ? '#ffffff' : '#64748b',
+                    borderColor: active ? (idx === 3 ? '#16A34A' : '#2563EB') : '#cbd5e1',
+                    boxShadow: active ? '0 0 0 5px rgba(37,99,235,0.14)' : undefined,
+                  }}
+                >
+                  {s.num}
+                </span>
+
+                <motion.div
+                  animate={{ x: active ? 0 : 12, opacity: active ? 1 : 0.45 }}
+                  transition={{ duration: 0.3 }}
+                  className="rounded-2xl border bg-white p-5 transition-shadow"
+                  style={{
+                    borderColor: active ? (idx === 3 ? 'rgba(22,163,74,0.38)' : 'rgba(37,99,235,0.32)') : 'rgba(15,23,42,0.08)',
+                    boxShadow: active ? '0 12px 26px -14px rgba(37,99,235,0.22)' : '0 2px 8px -4px rgba(15,23,42,0.06)',
+                  }}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="grid h-10 w-10 place-items-center rounded-xl text-[20px] shrink-0"
+                      style={{ background: active ? (idx === 3 ? '#dcfce7' : '#eff6ff') : '#f1f5f9' }}
+                    >
+                      {s.icon}
+                    </div>
+                    <h3 className="su-display text-[16px] font-bold">{s.title}</h3>
+                  </div>
+                  <p className="mt-2 text-[13px] leading-relaxed text-slate-600">{s.desc}</p>
+                </motion.div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </section>
   )
 }
