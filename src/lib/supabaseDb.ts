@@ -237,6 +237,14 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
   }
 }
 
+function deterministicCoverIndex(id: string, len: number): number {
+  let hash = 0
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+  }
+  return len > 0 ? hash % len : 0
+}
+
 /** Fetches projects ordered newest-first from Supabase. Returns null if unavailable (e.g. table missing). */
 export async function dbFetchProjects(
   currentUserId: string | null,
@@ -250,7 +258,9 @@ export async function dbFetchProjects(
     })
     if (!res.ok) return null
     const rows = (await res.json()) as ProjectRow[]
-    return rows.map((row, idx) => rowToProject(row, currentUserId, fallbackCovers[idx % fallbackCovers.length]!))
+    return rows.map((row) =>
+      rowToProject(row, currentUserId, fallbackCovers[deterministicCoverIndex(row.id, fallbackCovers.length)]!),
+    )
   } catch {
     return null
   }

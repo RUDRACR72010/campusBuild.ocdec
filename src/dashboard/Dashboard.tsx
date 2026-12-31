@@ -189,6 +189,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     } catch {
       /* ignore */
     }
+    window.scrollTo({ top: 0 })
+    scrollRef.current?.scrollTo({ top: 0 })
   }, [tab])
 
   useEffect(() => {
@@ -221,6 +223,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [workspaceProject, setWorkspaceProject] = useState<ProjectItem | null>(null)
   const [joinNote, setJoinNote] = useState('')
   const [showPostModal, setShowPostModal] = useState(false)
+  const [ideaErrors, setIdeaErrors] = useState<{ title?: string; summary?: string }>({})
+  const ideaTitleRef = useRef<HTMLInputElement>(null)
+  const ideaSummaryRef = useRef<HTMLTextAreaElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [showNotifMenu, setShowNotifMenu] = useState(false)
   const [seenNotifIds, setSeenNotifIds] = useState<string[]>(() => {
@@ -764,13 +770,29 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
   }, [])
 
+  const KNOWN_ACRONYMS = new Set(['iit', 'nit', 'iiit', 'bits', 'dtu', 'vit', 'srm', 'aktu', 'lpcps', 'bhu', 'du', 'jnu', 'nsut', 'amity', 'cu', 'lpu'])
   const normalizeCollege = (value?: string | null) => (value || '').trim().toLowerCase()
+  const isLikelyJunkCollege = (value?: string | null) => {
+    const n = normalizeCollege(value)
+    if (!n || n.length < 2) return true
+    if (KNOWN_ACRONYMS.has(n)) return false
+    // Reject obvious random keyboard mash with digits mixed inside short tokens (e.g. yt5dkj)
+    if (/^[a-z0-9]{1,8}$/i.test(n) && /\d/.test(n) && !/\s/.test(n)) return true
+    return false
+  }
+  const formatCollegeName = (value?: string | null) => {
+    const clean = (value || '').trim().replace(/\s+/g, ' ')
+    const low = clean.toLowerCase()
+    if (KNOWN_ACRONYMS.has(low)) return low.toUpperCase()
+    return clean
+  }
   const isRealCollegeName = (value?: string | null) => {
     const n = normalizeCollege(value)
-    return Boolean(n && n !== 'your college' && n !== 'college not set' && n !== 'not set')
+    if (!n || n === 'your college' || n === 'college not set' || n === 'not set') return false
+    return !isLikelyJunkCollege(value)
   }
   const displayCollege = (value?: string | null) =>
-    isRealCollegeName(value) ? (value || '').trim() : 'College not set'
+    isRealCollegeName(value) ? formatCollegeName(value) : 'College not set'
 
   const myCollegeNorm = normalizeCollege(editCollege || user.college)
   const hasRealCollege = isRealCollegeName(editCollege || user.college)
@@ -780,20 +802,37 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     return normalizeCollege(college) === myCollegeNorm
   }
 
+  // Always derive visible projects once so stat counts ALWAYS match rendered "All" cards
+  const visibleProjects = useMemo(
+    () =>
+      projects.filter((p) => {
+        if (p.visibility === 'college_only' && !p.isMine && !isSameCollege(p.college)) {
+          return false
+        }
+        return true
+      }),
+    [projects, myCollegeNorm, hasRealCollege],
+  )
+
   const allColleges = useMemo(() => {
     const map = new Map<string, string>()
-    for (const p of projects) {
-      const clean = p.college.trim()
-      const key = normalizeCollege(clean)
-      if (isRealCollegeName(clean) && !map.has(key)) map.set(key, clean)
+    for (const p of visibleProjects) {
+      if (isRealCollegeName(p.college)) {
+        const clean = formatCollegeName(p.college)
+        const key = normalizeCollege(clean)
+        if (!map.has(key)) map.set(key, clean)
+      }
     }
     for (const t of contacts) {
-      const clean = t.college.trim()
-      const key = normalizeCollege(clean)
-      if (isRealCollegeName(clean) && !map.has(key)) map.set(key, clean)
+      if (t.visibility === 'college_only' && !isSameCollege(t.college)) continue
+      if (isRealCollegeName(t.college)) {
+        const clean = formatCollegeName(t.college)
+        const key = normalizeCollege(clean)
+        if (!map.has(key)) map.set(key, clean)
+      }
     }
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
-  }, [projects, contacts])
+  }, [visibleProjects, contacts, myCollegeNorm, hasRealCollege])
 
   // Load Idea Incubator comments whenever opening a project detail modal
   useEffect(() => {
@@ -846,11 +885,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
 
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const list = projects.filter((p) => {
-      // Enforce College-Only privacy (owner always sees their own project)
-      if (p.visibility === 'college_only' && !p.isMine && !isSameCollege(p.college)) {
-        return false
-      }
+    const list = visibleProjects.filter((p) => {
       const matchCat = categoryFilter === 'All' || (p.category || 'Project') === categoryFilter
       const matchSkill = skillFilter === 'All' || p.lookingFor.includes(skillFilter)
       const matchCollegeName = selectedCollege === 'All' || normalizeCollege(p.college) === normalizeCollege(selectedCollege)
@@ -877,7 +912,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       )
     }
     return list
-  }, [projects, categoryFilter, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search, sortByMatch, editSkills, editCollege, user.college])
+  }, [visibleProjects, categoryFilter, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search, sortByMatch, editSkills, editCollege, user.college])
 
   const filteredTeammates = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -922,8 +957,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   )
 
   const matchingRolesCount = useMemo(
-    () => projects.filter((p) => !p.isMine && p.lookingFor.some((s) => user.skills.includes(s))).length,
-    [projects, user.skills],
+    () => visibleProjects.filter((p) => !p.isMine && p.lookingFor.some((s) => user.skills.includes(s))).length,
+    [visibleProjects, user.skills],
   )
 
   const myProjects = useMemo(() => projects.filter((p) => p.isMine), [projects])
@@ -1487,7 +1522,25 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   }
 
   const submitIdea = () => {
-    if (ideaTitle.trim().length < 3 || ideaSummary.trim().length < 8) return
+    const nextErrors: { title?: string; summary?: string } = {}
+    if (ideaTitle.trim().length < 3) {
+      nextErrors.title = 'Please enter a project title (at least 3 characters).'
+    }
+    if (ideaSummary.trim().length < 8) {
+      nextErrors.summary = 'Please write a brief pitch (at least 8 characters).'
+    }
+    if (nextErrors.title || nextErrors.summary) {
+      setIdeaErrors(nextErrors)
+      if (nextErrors.title) {
+        ideaTitleRef.current?.focus()
+        ideaTitleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      } else {
+        ideaSummaryRef.current?.focus()
+        ideaSummaryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+      return
+    }
+    setIdeaErrors({})
     const neededCount = Math.max(1, ideaMax - 1)
     const teamSlots = Array.from({ length: neededCount }, (_, i) => {
       const picked = slotSkills[i] ?? 'Backend'
@@ -1498,13 +1551,16 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       }
     })
     const uniqueSkills = Array.from(new Set(teamSlots.map((s) => s.skill)))
+    const nextId = `custom-${Date.now()}`
+    let coverHash = 0
+    for (let i = 0; i < nextId.length; i++) coverHash = (coverHash * 31 + nextId.charCodeAt(i)) >>> 0
     const nextProject: ProjectItem = {
-      id: `custom-${Date.now()}`,
+      id: nextId,
       title: ideaTitle.trim(),
       summary: ideaSummary.trim(),
       description: ideaSummary.trim(),
-      image: ideaCoverUrl || PROJECT_COVERS[projects.length % PROJECT_COVERS.length]!,
-      college: user.college || 'Your College',
+      image: ideaCoverUrl || PROJECT_COVERS[coverHash % PROJECT_COVERS.length]!,
+      college: formatCollegeName(editCollege || user.college) || 'Your College',
       ownerName: user.name,
       ownerHandle: user.username,
       ownerAvatar: user.photo,
@@ -1693,10 +1749,31 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               }}
               placeholder="Search…"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault()
+                  setSearch('')
+                }}
+                className="grid size-5 place-items-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer shrink-0"
+                aria-label="Clear search"
+              >
+                <XIcon size={12} />
+              </button>
+            )}
           </label>
 
-          <button type="button" className="cb-btn-primary" onClick={() => setShowPostModal(true)}>
-            <PlusIcon size={15} />
+          <button
+            type="button"
+            className="cb-btn-primary shrink-0"
+            style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
+            onClick={() => {
+              setIdeaErrors({})
+              setShowPostModal(true)
+            }}
+          >
+            <PlusIcon size={14} />
             <span>Post Idea</span>
           </button>
 
@@ -1897,20 +1974,48 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             onNotify={notify}
           />
         ) : (
-          <div className="cb-scroll">
-            <div className="mx-auto max-w-[1160px] mb-5">
-              <h1 className="su-display text-[22px] sm:text-[24px] font-bold tracking-[-0.025em]">{headers[tab][0]}</h1>
-              <p className="mt-0.5 text-[13px] sm:text-[13.5px]" style={{ color: 'var(--cb-ink-2)' }}>
-                {headers[tab][1]}
-              </p>
+          <div ref={scrollRef} className="cb-scroll">
+            <div className="mx-auto max-w-[1160px] mb-5 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h1 className="su-display text-[22px] sm:text-[24px] font-bold tracking-[-0.025em]">{headers[tab][0]}</h1>
+                <p className="mt-0.5 text-[13px] sm:text-[13.5px]" style={{ color: 'var(--cb-ink-2)' }}>
+                  {headers[tab][1]}
+                </p>
+              </div>
+              {tab === 'discover' && (
+                <button
+                  type="button"
+                  className="cb-btn-primary shrink-0"
+                  style={{ height: 36, padding: '0 14px', fontSize: 13 }}
+                  onClick={() => {
+                    setIdeaErrors({})
+                    setShowPostModal(true)
+                  }}
+                >
+                  <PlusIcon size={14} /> Post Idea
+                </button>
+              )}
               {(tab === 'discover' || tab === 'teammates') && (
-                <label className="cb-search cb-search-mobile mt-3" style={{ width: '100%' }}>
+                <label className="cb-search cb-search-mobile mt-1" style={{ width: '100%' }}>
                   <SearchIcon size={15} />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={tab === 'discover' ? 'Search projects, colleges…' : 'Search students, skills…'}
                   />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault()
+                        setSearch('')
+                      }}
+                      className="grid size-5 place-items-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer shrink-0"
+                      aria-label="Clear search"
+                    >
+                      <XIcon size={12} />
+                    </button>
+                  )}
                 </label>
               )}
             </div>
@@ -1953,9 +2058,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   {/* Stats */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                     {[
-                      { label: 'Active Projects', value: String(projects.length) },
+                      { label: 'Active Projects', value: String(visibleProjects.length) },
                       { label: 'Matching Your Skills', value: String(matchingRolesCount), accent: true },
-                      { label: 'Active Colleges', value: String(allColleges.length || 1) },
+                      { label: 'Active Colleges', value: String(allColleges.length) },
                       { label: 'My Connections', value: String(friendIds.length) },
                     ].map((s) => (
                       <div key={s.label} className="cb-stat-card">
@@ -3539,26 +3644,44 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               <div className="mt-5 space-y-4">
                 <div>
                   <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
-                    Project Title
+                    Project Title <span className="text-red-500">*</span>
                   </label>
                   <input
-                    className="cb-input"
+                    ref={ideaTitleRef}
+                    className={`cb-input ${ideaErrors.title ? '!border-red-500 !bg-red-50/40' : ''}`}
                     value={ideaTitle}
-                    onChange={(e) => setIdeaTitle(e.target.value)}
+                    onChange={(e) => {
+                      setIdeaTitle(e.target.value)
+                      if (ideaErrors.title && e.target.value.trim().length >= 3) {
+                        setIdeaErrors((prev) => ({ ...prev, title: undefined }))
+                      }
+                    }}
                     placeholder="e.g., Campus Carpool Finder"
                   />
+                  {ideaErrors.title && (
+                    <p className="mt-1 text-[12px] font-medium text-red-600">{ideaErrors.title}</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
-                    Brief Pitch
+                    Brief Pitch <span className="text-red-500">*</span>
                   </label>
                   <textarea
-                    className="cb-textarea"
+                    ref={ideaSummaryRef}
+                    className={`cb-textarea ${ideaErrors.summary ? '!border-red-500 !bg-red-50/40' : ''}`}
                     rows={3}
                     value={ideaSummary}
-                    onChange={(e) => setIdeaSummary(e.target.value)}
+                    onChange={(e) => {
+                      setIdeaSummary(e.target.value)
+                      if (ideaErrors.summary && e.target.value.trim().length >= 8) {
+                        setIdeaErrors((prev) => ({ ...prev, summary: undefined }))
+                      }
+                    }}
                     placeholder="Describe what you're building and what you've already completed..."
                   />
+                  {ideaErrors.summary && (
+                    <p className="mt-1 text-[12px] font-medium text-red-600">{ideaErrors.summary}</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
