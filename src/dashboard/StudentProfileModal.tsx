@@ -1,5 +1,6 @@
 import { motion } from 'motion/react'
 import type { ProjectItem, TeammateItem } from './data'
+import { formatCollegeDisplay, isRealCollegeName } from './matching'
 import { CheckIcon, GithubIcon, LinkIcon, MessageIcon, SendIcon, VerifiedIcon, XIcon } from './icons'
 
 interface StudentProfileModalProps {
@@ -138,8 +139,11 @@ export function StudentProfileModal({
                 </span>
               )}
             </div>
-            <div className="mt-0.5 text-[13.5px] font-semibold" style={{ color: 'var(--cb-accent)' }}>
-              {student.college}
+            <div
+              className="mt-0.5 text-[13.5px] font-semibold"
+              style={{ color: isRealCollegeName(student.college) ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}
+            >
+              {formatCollegeDisplay(student.college)}
             </div>
             <div className="text-[12.5px]" style={{ color: 'var(--cb-ink-3)' }}>
               @{student.handle} · {student.year}

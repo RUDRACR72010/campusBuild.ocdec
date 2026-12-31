@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CommunityPostItem, ProjectItem, TeammateItem } from './data'
+import { formatCollegeDisplay } from './matching'
 import {
   dbCreateCommunityPost,
   dbDeleteCommunityPost,
@@ -45,16 +46,7 @@ const initialsOf = (name: string) =>
     .slice(0, 2)
     .join('')
 
-const KNOWN_ACRONYMS = new Set(['iit', 'nit', 'iiit', 'bits', 'dtu', 'vit', 'srm', 'aktu', 'lpcps', 'bhu', 'du', 'jnu', 'nsut', 'amity', 'cu', 'lpu'])
-const formatCollege = (raw?: string | null) => {
-  const clean = (raw || '').trim().replace(/\s+/g, ' ')
-  if (!clean) return 'College not set'
-  const low = clean.toLowerCase()
-  if (low === 'your college' || low === 'not set' || low === 'college not set') return 'College not set'
-  if (KNOWN_ACRONYMS.has(low)) return low.toUpperCase()
-  if (/^[a-z0-9]{1,8}$/i.test(low) && /\d/.test(low) && !/\s/.test(low)) return 'College not set'
-  return clean
-}
+const formatCollege = formatCollegeDisplay
 
 export function CommunityHub({
   userId,

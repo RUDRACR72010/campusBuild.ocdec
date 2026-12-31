@@ -46,6 +46,31 @@ export const PROJECT_CATEGORIES: ('Project' | 'Hackathon' | 'Startup' | 'Researc
 
 const norm = (s?: string | null) => (s || '').trim().toLowerCase()
 
+const KNOWN_ACRONYMS = new Set([
+  'iit', 'nit', 'iiit', 'bits', 'dtu', 'vit', 'srm', 'aktu', 'lpcps',
+  'bhu', 'du', 'jnu', 'nsut', 'amity', 'cu', 'lpu',
+])
+
+/** Returns true if the college name looks like a real institution (not empty/placeholder/gibberish). */
+export function isRealCollegeName(raw?: string | null): boolean {
+  const clean = (raw || '').trim().replace(/\s+/g, ' ')
+  const low = clean.toLowerCase()
+  if (!low || low.length < 2) return false
+  if (low === 'your college' || low === 'not set' || low === 'college not set') return false
+  if (KNOWN_ACRONYMS.has(low)) return true
+  // Reject obvious random keyboard mash with digits mixed inside short tokens (e.g. yt5dkj)
+  if (/^[a-z0-9]{1,8}$/i.test(low) && /\d/.test(low) && !/\s/.test(low)) return false
+  return true
+}
+
+/** Normalizes college casing (e.g. "lpcps" -> "LPCPS") and hides invalid/placeholder strings. */
+export function formatCollegeDisplay(raw?: string | null): string {
+  if (!isRealCollegeName(raw)) return 'College not set'
+  const clean = (raw || '').trim().replace(/\s+/g, ' ')
+  const low = clean.toLowerCase()
+  return KNOWN_ACRONYMS.has(low) ? low.toUpperCase() : clean
+}
+
 /** Computes a smart 0–99% match score between a student and an open project. */
 export function computeProjectMatch(
   userSkills: string[],
