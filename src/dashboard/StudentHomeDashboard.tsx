@@ -27,10 +27,10 @@ interface MentorMessage {
 }
 
 const QUICK_PROMPTS = [
-  'आज क्या करूँ?',
-  'कितना काम बाकी है?',
-  'डेडलाइन से पहले पूरा होगा?',
-  'टीम में कौन क्या कर रहा है?',
+  'What should I do today?',
+  'How much work is left?',
+  'Will we finish on time?',
+  'Who is doing what?',
 ]
 
 const nowLabel = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -181,51 +181,51 @@ export function StudentHomeDashboard({
     if (asksToday) {
       const steps: string[] = []
       if (pendingProjectInviteCount > 0) {
-        steps.push(`1. My Teams में ${pendingProjectInviteCount} project invitation का जवाब दो।`)
+        steps.push(`1. Respond to ${pendingProjectInviteCount} project invitation${pendingProjectInviteCount > 1 ? 's' : ''} in My Teams.`)
       }
       if (pendingJoinCount > 0) {
-        steps.push(`${steps.length + 1}. तुम्हारे प्रोजेक्ट पर ${pendingJoinCount} join request pending हैं—उन्हें Accept/Decline करो।`)
+        steps.push(`${steps.length + 1}. Review ${pendingJoinCount} pending join request${pendingJoinCount > 1 ? 's' : ''} for your project.`)
       }
       if (pendingFriendCount > 0) {
-        steps.push(`${steps.length + 1}. ${pendingFriendCount} friend request waiting हैं—Find Teammates में चेक करो।`)
+        steps.push(`${steps.length + 1}. Check ${pendingFriendCount} incoming connection request${pendingFriendCount > 1 ? 's' : ''} in Find Teammates.`)
       }
       const inProg = pendingItems.find((x) => x.task.status === 'in_progress')
       const topTodo = pendingItems.find((x) => x.task.status === 'todo')
       if (inProg) {
-        steps.push(`${steps.length + 1}. सबसे पहले "${inProg.task.title}" (${inProg.projectTitle}) को पूरा करो—ये अभी In Progress है।`)
+        steps.push(`${steps.length + 1}. Finish "${inProg.task.title}" (${inProg.projectTitle}) — it's currently In Progress.`)
       }
       if (topTodo) {
-        steps.push(`${steps.length + 1}. इसके बाद "${topTodo.task.title}" (${topTodo.projectTitle}) शुरू करो।`)
+        steps.push(`${steps.length + 1}. Start "${topTodo.task.title}" (${topTodo.projectTitle}) next.`)
       }
       if (unreadMessagesCount > 0) {
-        steps.push(`${steps.length + 1}. Group Chats में ${unreadMessagesCount} unread message का reply दो।`)
+        steps.push(`${steps.length + 1}. Reply to ${unreadMessagesCount} unread message${unreadMessagesCount > 1 ? 's' : ''} in Group Chats.`)
       }
       if (steps.length === 0) {
         if (activeProjects.length === 0) {
-          return `अभी कोई active project नहीं है, ${firstName}! आज "Post Idea" दबाकर अपना पहला प्रोजेक्ट शुरू करो या Discover Projects में कोई टीम जॉइन करो। 🚀`
+          return `You don't have any active projects yet, ${firstName}! Click "Post Idea" to launch your first project or join a team in Discover Projects. 🚀`
         }
-        return `शाबाश ${firstName}! अभी कोई urgent pending task नहीं है। Workspace में जाकर अगले sprint के 2–3 नए tasks add कर दो। ✨`
+        return `Great job, ${firstName}! You have no urgent pending tasks right now. Open your Workspace to add 2–3 tasks for your next sprint. ✨`
       }
-      return `आज का सबसे स्मार्ट प्लान (${firstName}):\n${steps.slice(0, 4).join('\n')}`
+      return `Smart plan for today (${firstName}):\n${steps.slice(0, 4).join('\n')}`
     }
 
     if (asksRemaining) {
       if (activeProjects.length === 0) {
-        return `अभी तुम्हारा कोई active project नहीं है, इसलिए 0 pending tasks हैं। Discover Projects से टीम जॉइन करो या नया प्रोजेक्ट पोस्ट करो!`
+        return `You have no active projects yet, so there are 0 pending tasks. Join a team in Discover Projects or post a new project idea!`
       }
       if (stats.total === 0) {
-        return `तुम्हारे ${activeProjects.length} active project(s) हैं, लेकिन अभी Workspace में एक भी task add नहीं हुआ है। हर प्रोजेक्ट के Workspace में जाकर tasks जोड़ दो ताकि exact progress track हो सके!`
+        return `You have ${activeProjects.length} active project${activeProjects.length > 1 ? 's' : ''}, but no tasks have been added to the Workspace yet. Add tasks to track exact progress!`
       }
       const topList = pendingItems
         .slice(0, 3)
         .map((x) => `• ${x.task.title} (${x.projectTitle} — ${x.task.status === 'in_progress' ? 'In Progress' : 'To Do'})`)
         .join('\n')
-      return `कुल प्रोग्रेस: ${stats.pct}% (${stats.done}/${stats.total} tasks पूरे)\nबाकी काम: ${stats.pending} tasks (${stats.inProgress} In Progress, ${stats.todo} To Do)${topList ? `\n\nअगले ज़रूरी tasks:\n${topList}` : '\n\nसारा काम पूरा हो चुका है! 🎉'}`
+      return `Overall progress: ${stats.pct}% (${stats.done}/${stats.total} tasks completed)\nRemaining work: ${stats.pending} task${stats.pending === 1 ? '' : 's'} (${stats.inProgress} In Progress, ${stats.todo} To Do)${topList ? `\n\nNext priority tasks:\n${topList}` : '\n\nAll tasks are complete! 🎉'}`
     }
 
     if (asksDeadline) {
       if (activeProjects.length === 0) {
-        return `अभी कोई प्रोजेक्ट deadline active नहीं है। कोई project या hackathon join करते ही मैं तुम्हें deadline risk बता दूंगा!`
+        return `No active project deadlines right now. Once you join or post a project (or hackathon), I'll track deadline risk for you!`
       }
       const lines = activeProjects.map((p) => {
         const pTasks = tasksByProject[p.id] ?? []
@@ -234,24 +234,24 @@ export function StudentHomeDashboard({
         const status = getDeadlineStatus(p, pTasks)
         const verdict =
           status.risk === 'done'
-            ? 'पूरा हो चुका है ✅'
+            ? 'Completed ✅'
             : status.risk === 'at_risk'
-              ? 'थोड़ा risk है—रोज़ 1–2 tasks पूरे करो ⚠️'
+              ? 'Slightly at risk — aim to finish 1–2 tasks daily ⚠️'
               : status.risk === 'empty'
-                ? 'पहले tasks add करो 📝'
-                : 'सही रफ़्तार पर है—समय से पूरा हो सकता है ✅'
+                ? 'Add tasks first to estimate 📝'
+                : 'On track to finish before deadline ✅'
         return `• ${p.title} (${p.timeline}): ${pct}% — ${verdict}`
       })
       const hackNote =
         joinedHackathons.length > 0
           ? `\n\nJoined Hackathons:\n${joinedHackathons.slice(0, 2).map((h) => `• ${h.title} — Deadline: ${h.deadline}`).join('\n')}`
           : ''
-      return `Deadline अनुमान (real task progress के आधार पर):\n${lines.join('\n')}${hackNote}`
+      return `Deadline forecast (based on real task progress):\n${lines.join('\n')}${hackNote}`
     }
 
     if (asksTeam) {
       if (teamBreakdown.length === 0) {
-        return `अभी टीम के tasks assign नहीं हुए हैं। Workspace में जाकर tasks बनाते समय assignee name लिखो—फिर मैं तुरंत बता दूंगा कौन क्या कर रहा है!`
+        return `No team tasks are assigned yet. Add an assignee name when creating tasks in Workspace and I'll summarize who's doing what!`
       }
       const lines = teamBreakdown
         .slice(0, 5)
@@ -259,17 +259,17 @@ export function StudentHomeDashboard({
           (m) =>
             `• ${m.name}: ${m.inProgress} In Progress, ${m.todo} To Do, ${m.done} Done${m.activeTask ? ` (Active: "${m.activeTask}")` : ''}`,
         )
-      return `टीम वर्कलोड अपडेट:\n${lines.join('\n')}`
+      return `Team workload update:\n${lines.join('\n')}`
     }
 
-    return `${firstName}, अभी तुम्हारे पास ${activeProjects.length} active project(s), ${stats.pending} pending task(s) (${stats.pct}% done), और ${totalPendingAlerts} pending request(s) हैं। मुझसे पूछो:\n• "आज क्या करूँ?"\n• "कितना काम बाकी है?"\n• "डेडलाइन से पहले पूरा होगा?"\n• "टीम में कौन क्या कर रहा है?"`
+    return `${firstName}, you currently have ${activeProjects.length} active project${activeProjects.length === 1 ? '' : 's'}, ${stats.pending} pending task${stats.pending === 1 ? '' : 's'} (${stats.pct}% done), and ${totalPendingAlerts} pending alert${totalPendingAlerts === 1 ? '' : 's'}. Try asking:\n• "What should I do today?"\n• "How much work is left?"\n• "Will we finish on time?"\n• "Who is doing what?"`
   }
 
   const [messages, setMessages] = useState<MentorMessage[]>(() => [
     {
       id: 'welcome',
       role: 'mentor',
-      text: `नमस्ते ${firstName}! 👋 मैं तुम्हारा CampusBuild AI Mentor हूँ। तुम्हारे real projects और tasks देखकर मदद करता हूँ। नीचे से कोई सवाल चुनो या खुद लिखकर पूछो!`,
+      text: `Hi ${firstName}! 👋 I'm your CampusBuild AI Mentor. I track your real projects, tasks, and deadlines. Pick a quick question below or ask me anything!`,
       time: nowLabel(),
     },
   ])
@@ -666,7 +666,7 @@ export function StudentHomeDashboard({
             <input
               className="cb-input"
               style={{ height: 38, fontSize: 13, borderRadius: 999 }}
-              placeholder="पूछो: आज क्या करूँ?..."
+              placeholder="Ask: What should I do today?..."
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
