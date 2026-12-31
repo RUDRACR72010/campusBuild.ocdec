@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { PROJECT_COVERS, type HackathonItem, type ProjectItem, type ProjectTaskItem } from './data'
 import { LayersIcon, MessageIcon, PlusIcon, SendIcon } from './icons'
@@ -274,21 +274,150 @@ export function StudentHomeDashboard({
     },
   ])
   const [prompt, setPrompt] = useState('')
+  const [isListening, setIsListening] = useState(false)
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true)
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [voiceError, setVoiceError] = useState('')
+  const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
-  const askMentor = (text?: string) => {
+  const speakText = (raw: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+    const clean = raw
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/[•✅⚠️📝🎉🚀✨👋🤖]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!clean) return
+    try {
+      window.speechSynthesis.cancel()
+      const utter = new SpeechSynthesisUtterance(clean)
+      utter.lang = 'en-US'
+      utter.rate = 1.02
+      utter.pitch = 1
+      utter.onstart = () => setIsSpeaking(true)
+      utter.onend = () => setIsSpeaking(false)
+      utter.onerror = () => setIsSpeaking(false)
+      window.speechSynthesis.speak(utter)
+    } catch {
+      setIsSpeaking(false)
+    }
+  }
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    setIsSpeaking(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort()
+      } catch {
+        /* ignore */
+      }
+      stopSpeaking()
+    }
+  }, [])
+
+  const askMentor = (text?: string, fromVoice = false) => {
     const q = (text ?? prompt).trim()
     if (!q) return
+    const replyText = buildMentorAnswer(q)
     const userMsg: MentorMessage = { id: `u-${Date.now()}`, role: 'user', text: q, time: nowLabel() }
     const replyMsg: MentorMessage = {
       id: `m-${Date.now() + 1}`,
       role: 'mentor',
-      text: buildMentorAnswer(q),
+      text: replyText,
       time: nowLabel(),
     }
     setMessages((prev) => [...prev, userMsg, replyMsg])
     if (!text) setPrompt('')
+    if (voiceReplyEnabled || fromVoice) {
+      speakText(replyText)
+    }
     window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50)
+  }
+
+  const toggleVoiceInput = () => {
+    setVoiceError('')
+    if (isListening) {
+      recognitionRef.current?.stop()
+      setIsListening(false)
+      return
+    }
+    stopSpeaking()
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string
+        interimResults: boolean
+        continuous: boolean
+        onresult: ((e: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null
+        onerror: ((e: { error?: string }) => void) | null
+        onend: (() => void) | null
+        start: () => void
+        stop: () => void
+        abort: () => void
+      }
+      webkitSpeechRecognition?: new () => {
+        lang: string
+        interimResults: boolean
+        continuous: boolean
+        onresult: ((e: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null
+        onerror: ((e: { error?: string }) => void) | null
+        onend: (() => void) | null
+        start: () => void
+        stop: () => void
+        abort: () => void
+      }
+    }
+    const Recognition = win.SpeechRecognition || win.webkitSpeechRecognition
+    if (!Recognition) {
+      setVoiceError('Voice input is not supported in this browser. Try Chrome or Edge.')
+      return
+    }
+    try {
+      const rec = new Recognition()
+      recognitionRef.current = rec
+      rec.lang = 'en-US'
+      rec.interimResults = true
+      rec.continuous = false
+      let finalTranscript = ''
+
+      rec.onresult = (event) => {
+        let combined = ''
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i]
+          if (res?.[0]?.transcript) {
+            combined += res[0].transcript
+            if (res.isFinal) finalTranscript = combined.trim()
+          }
+        }
+        setPrompt(combined.trim())
+      }
+      rec.onerror = (event) => {
+        if (event.error === 'not-allowed') {
+          setVoiceError('Microphone permission denied. Please allow mic access in your browser.')
+        } else if (event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
+          setVoiceError('Could not hear you clearly. Please try again.')
+        }
+        setIsListening(false)
+      }
+      rec.onend = () => {
+        setIsListening(false)
+        if (finalTranscript) {
+          setPrompt('')
+          askMentor(finalTranscript, true)
+        }
+      }
+      setIsListening(true)
+      rec.start()
+    } catch {
+      setIsListening(false)
+      setVoiceError('Could not start microphone. Please try again.')
+    }
   }
 
   const totalAlerts = pendingJoinCount + pendingFriendCount + pendingProjectInviteCount + unreadMessagesCount
@@ -613,14 +742,39 @@ export function StudentHomeDashboard({
             className="px-4 py-3.5 text-white shrink-0"
             style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1d4ed8 100%)' }}
           >
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-8 place-items-center rounded-full bg-white/15 text-[16px]">
-                🤖
-              </span>
-              <div>
-                <div className="su-display text-[14.5px] font-bold leading-tight">AI Project Mentor</div>
-                <div className="text-[11px] text-blue-100">Live insights from your real projects &amp; tasks</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="grid size-8 place-items-center rounded-full bg-white/15 text-[16px] shrink-0">
+                  🤖
+                </span>
+                <div className="min-w-0">
+                  <div className="su-display text-[14.5px] font-bold leading-tight truncate">
+                    AI Voice Mentor
+                  </div>
+                  <div className="text-[11px] text-blue-100 truncate">
+                    {isListening
+                      ? 'Listening… speak now'
+                      : isSpeaking
+                        ? 'Speaking…'
+                        : 'Type or tap mic to ask'}
+                  </div>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSpeaking) stopSpeaking()
+                  setVoiceReplyEnabled((v) => !v)
+                }}
+                className="rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition shrink-0"
+                style={{
+                  background: voiceReplyEnabled ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.35)',
+                  color: '#fff',
+                }}
+                title={voiceReplyEnabled ? 'Mute voice replies' : 'Enable voice replies'}
+              >
+                {voiceReplyEnabled ? '🔊 Voice On' : '🔇 Muted'}
+              </button>
             </div>
           </div>
 
@@ -653,20 +807,51 @@ export function StudentHomeDashboard({
                 >
                   {m.text}
                 </div>
-                <span className="mt-0.5 px-1 text-[10px]" style={{ color: 'var(--cb-ink-3)' }}>
-                  {m.time}
-                </span>
+                <div className="mt-0.5 px-1 flex items-center gap-2 text-[10px]" style={{ color: 'var(--cb-ink-3)' }}>
+                  <span>{m.time}</span>
+                  {m.role === 'mentor' && (
+                    <button
+                      type="button"
+                      onClick={() => (isSpeaking ? stopSpeaking() : speakText(m.text))}
+                      className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
+                    >
+                      {isSpeaking ? 'Stop' : 'Listen'}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
             <div ref={endRef} />
           </div>
 
-          {/* Input */}
+          {/* Voice Error */}
+          {voiceError && (
+            <div className="px-3 py-1.5 text-[11.5px] font-medium text-red-600 bg-red-50 border-t border-red-100 shrink-0">
+              {voiceError}
+            </div>
+          )}
+
+          {/* Input + Mic Voice Button */}
           <div className="p-3 border-t flex items-center gap-2 shrink-0 bg-white" style={{ borderColor: 'var(--cb-line)' }}>
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              className={`grid size-9 place-items-center rounded-full shrink-0 cursor-pointer transition ${
+                isListening ? 'bg-red-500 text-white animate-pulse' : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#2563EB]'
+              }`}
+              aria-label={isListening ? 'Stop listening' : 'Speak to AI Mentor'}
+              title={isListening ? 'Stop listening' : 'Tap to speak'}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" x2="12" y1="19" y2="22" />
+              </svg>
+            </button>
             <input
               className="cb-input"
               style={{ height: 38, fontSize: 13, borderRadius: 999 }}
-              placeholder="Ask: What should I do today?..."
+              placeholder={isListening ? 'Listening… speak your question' : 'Ask: What should I do today?...'}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
