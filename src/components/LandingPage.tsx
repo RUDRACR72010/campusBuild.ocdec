@@ -481,9 +481,10 @@ function RoadmapSteps() {
       if (!el) return
       const rect = el.getBoundingClientRect()
       const vh = window.innerHeight || 800
-      // Start drawing when section top reaches 82% of viewport, finish around 28%
-      const start = vh * 0.82
-      const end = vh * 0.28 - rect.height * 0.15
+      // Start at 0% once the section enters the comfortable middle of the viewport,
+      // and reach 100% smoothly as the user scrolls past the cards.
+      const start = vh * 0.58
+      const end = vh * 0.06
       const raw = (start - rect.top) / Math.max(1, start - end)
       setProgress(Math.max(0, Math.min(1, raw)))
     }
@@ -496,7 +497,7 @@ function RoadmapSteps() {
     }
   }, [])
 
-  const thresholds = [0.06, 0.34, 0.62, 0.88]
+  const thresholds = [0.02, 0.33, 0.66, 0.94]
 
   return (
     <section ref={sectionRef} id="how" className="mx-auto max-w-[1160px] px-4 sm:px-6 py-16 sm:py-24">
