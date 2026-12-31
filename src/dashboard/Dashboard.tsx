@@ -2145,7 +2145,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   </div>
 
                   {/* Skill filters (Expanded Marketplace) */}
-                  <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5">
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 mb-5 cb-no-scrollbar">
                     {['All', ...MARKETPLACE_SKILLS].map((s) => (
                       <button
                         key={s}
@@ -2423,7 +2423,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   </div>
 
                   {networkTab === 'discover' && (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5">
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1 mb-5 cb-no-scrollbar">
                       <button
                         type="button"
                         className="cb-chip shrink-0"
@@ -2523,17 +2523,17 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 <div className="min-w-0">
                                   <div className="su-display text-[15px] font-bold truncate">{t.name}</div>
                                   <div className="text-[12px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
-                                    {t.college} · {t.skills.slice(0, 2).join(', ')}
+                                    {displayCollege(t.college)} · {t.skills.slice(0, 2).join(', ')}
                                   </div>
                                 </div>
                               </div>
                               <button
                                 type="button"
-                                className="cb-btn-ghost cb-btn-done shrink-0"
+                                className="cb-btn-ghost shrink-0 hover:!text-red-600 hover:!border-red-300 hover:!bg-red-50 transition"
                                 style={{ height: 34, padding: '0 13px', fontSize: 12.5 }}
                                 onClick={() => toggleInvite(t.id, t.name)}
                               >
-                                <CheckIcon size={13} /> Cancel
+                                <XIcon size={13} /> Cancel
                               </button>
                             </div>
                           ))}
@@ -2758,7 +2758,17 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                             </>
                           ) : (
                             <>
-                              No students with a different college match this filter yet. Try switching to{' '}
+                              No students match{' '}
+                              {skillFilter !== 'All' ? (
+                                <>the <strong>{skillFilter}</strong> skill filter</>
+                              ) : collegeScope === 'cross_college' ? (
+                                <>a different college</>
+                              ) : collegeScope === 'my_college' ? (
+                                <>your college</>
+                              ) : (
+                                <>your current filters</>
+                              )}
+                              .{' '}
                               <button
                                 type="button"
                                 className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
@@ -2766,11 +2776,11 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                   setCollegeScope('all')
                                   setSelectedCollege('All')
                                   setSkillFilter('All')
+                                  setSearch('')
                                 }}
                               >
-                                All Colleges
+                                Reset filters
                               </button>
-                              .
                             </>
                           )}
                         </div>

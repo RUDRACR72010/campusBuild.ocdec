@@ -200,6 +200,15 @@
   width: 100% !important;
 }
 
+.cb-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.cb-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .cb-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -715,7 +724,16 @@
     gap: 8px;
   }
 
-  .cb-btn-primary {
+  .cb-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.cb-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.cb-btn-primary {
     height: 36px;
     padding: 0 12px;
     font-size: 12.5px;

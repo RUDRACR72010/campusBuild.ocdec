@@ -269,19 +269,19 @@ export function StudentHomeDashboard({
     {
       id: 'welcome',
       role: 'mentor',
-      text: `Hi ${firstName}! 👋 I'm your CampusBuild AI Mentor. I track your real projects, tasks, and deadlines. Pick a quick question below or ask me anything!`,
+      text: `Hi ${firstName}! 👋 I'm your CampusBuild AI Mentor. I track your real projects, tasks, and deadlines. Pick a quick question above or ask me anything!`,
       time: nowLabel(),
     },
   ])
   const [prompt, setPrompt] = useState('')
   const [isListening, setIsListening] = useState(false)
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true)
-  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
   const [voiceError, setVoiceError] = useState('')
   const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
-  const speakText = (raw: string) => {
+  const speakText = (raw: string, messageId: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
     const clean = raw
       .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
@@ -295,12 +295,12 @@ export function StudentHomeDashboard({
       utter.lang = 'en-US'
       utter.rate = 1.02
       utter.pitch = 1
-      utter.onstart = () => setIsSpeaking(true)
-      utter.onend = () => setIsSpeaking(false)
-      utter.onerror = () => setIsSpeaking(false)
+      utter.onstart = () => setSpeakingMessageId(messageId)
+      utter.onend = () => setSpeakingMessageId((cur) => (cur === messageId ? null : cur))
+      utter.onerror = () => setSpeakingMessageId((cur) => (cur === messageId ? null : cur))
       window.speechSynthesis.speak(utter)
     } catch {
-      setIsSpeaking(false)
+      setSpeakingMessageId(null)
     }
   }
 
@@ -308,7 +308,7 @@ export function StudentHomeDashboard({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
     }
-    setIsSpeaking(false)
+    setSpeakingMessageId(null)
   }
 
   useEffect(() => {
@@ -336,7 +336,7 @@ export function StudentHomeDashboard({
     setMessages((prev) => [...prev, userMsg, replyMsg])
     if (!text) setPrompt('')
     if (voiceReplyEnabled || fromVoice) {
-      speakText(replyText)
+      speakText(replyText, replyMsg.id)
     }
     window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50)
   }
@@ -754,7 +754,7 @@ export function StudentHomeDashboard({
                   <div className="text-[11px] text-blue-100 truncate">
                     {isListening
                       ? 'Listening… speak now'
-                      : isSpeaking
+                      : speakingMessageId !== null
                         ? 'Speaking…'
                         : 'Type or tap mic to ask'}
                   </div>
@@ -763,7 +763,7 @@ export function StudentHomeDashboard({
               <button
                 type="button"
                 onClick={() => {
-                  if (isSpeaking) stopSpeaking()
+                  if (speakingMessageId !== null) stopSpeaking()
                   setVoiceReplyEnabled((v) => !v)
                 }}
                 className="rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition shrink-0"
@@ -812,10 +812,10 @@ export function StudentHomeDashboard({
                   {m.role === 'mentor' && (
                     <button
                       type="button"
-                      onClick={() => (isSpeaking ? stopSpeaking() : speakText(m.text))}
+                      onClick={() => (speakingMessageId === m.id ? stopSpeaking() : speakText(m.text, m.id))}
                       className="font-semibold text-[#2563EB] cursor-pointer hover:underline"
                     >
-                      {isSpeaking ? 'Stop' : 'Listen'}
+                      {speakingMessageId === m.id ? 'Stop' : 'Listen'}
                     </button>
                   )}
                 </div>

@@ -251,7 +251,7 @@ export function CommunityHub({
 
       {subTab === 'forum' ? (
         <>
-          <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 mb-5 cb-no-scrollbar">
             {TOPICS.map((t) => (
               <button
                 key={t}
