@@ -6,7 +6,7 @@
  *  - Real team invites
  *  - Real conversations, group chats, DMs, and persisted messages
  */
-import type { ChatGroup, ChatMember, ChatMessage, HackathonItem, ProjectCommentItem, ProjectItem, ProjectMilestoneItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
+import type { ChatGroup, ChatMember, ChatMessage, CommunityPostItem, HackathonItem, ProjectCommentItem, ProjectItem, ProjectMilestoneItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
 import { isSupabaseConfigured, loadToken, supabaseFetchUser } from './supabaseAuth'
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? ''
@@ -27,6 +27,7 @@ export interface ProfileRow {
   avatar_url?: string | null
   availability?: string | null
   visibility?: 'public' | 'college_only' | null
+  member_role?: 'Student' | 'Senior' | 'Alumni' | 'Mentor' | null
 }
 
 export interface FriendRequestItem {
@@ -78,6 +79,7 @@ interface ProjectRow {
   demo_url?: string | null
   category?: 'Project' | 'Hackathon' | 'Startup' | 'Research' | null
   visibility?: 'public' | 'college_only' | null
+  member_role?: 'Student' | 'Senior' | 'Alumni' | 'Mentor' | null
 }
 
 export interface MessageRow {
@@ -1463,6 +1465,132 @@ export async function dbDeleteProjectMilestone(id: string): Promise<boolean> {
   if (!isSupabaseConfigured() || !loadToken()) return false
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/project_milestones?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getHeaders(undefined, 'return=minimal'),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Community Forum Posts & Upvotes
+// ----------------------------------------------------------------------------
+
+export async function dbFetchCommunityPosts(
+  currentUserId: string | null,
+): Promise<{ posts: CommunityPostItem[]; counts: Record<string, number>; myUpvotedIds: string[] } | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const [pRes, uRes] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/community_posts?select=*&order=created_at.desc`, {
+        method: 'GET',
+        headers: getHeaders(),
+      }),
+      fetch(`${SUPABASE_URL}/rest/v1/community_post_upvotes?select=post_id,user_id`, {
+        method: 'GET',
+        headers: getHeaders(),
+      }),
+    ])
+    if (!pRes.ok) return null
+    const pRows = (await pRes.json()) as {
+      id: string
+      user_id: string
+      author_name: string
+      author_college: string
+      author_role: string
+      author_avatar: string | null
+      topic: CommunityPostItem['topic']
+      title: string
+      body: string
+      created_at: string
+    }[]
+    const counts: Record<string, number> = {}
+    const myUpvotedIds: string[] = []
+    if (uRes.ok) {
+      const uRows = (await uRes.json()) as { post_id: string; user_id: string }[]
+      for (const u of uRows) {
+        counts[u.post_id] = (counts[u.post_id] ?? 0) + 1
+        if (currentUserId && u.user_id === currentUserId) {
+          myUpvotedIds.push(u.post_id)
+        }
+      }
+    }
+    return {
+      posts: pRows.map((p) => ({
+        id: p.id,
+        userId: p.user_id,
+        authorName: p.author_name,
+        authorCollege: p.author_college || '',
+        authorRole: p.author_role || 'Student',
+        authorAvatar: p.author_avatar ?? null,
+        topic: p.topic || 'General',
+        title: p.title,
+        body: p.body || '',
+        createdAt: p.created_at,
+      })),
+      counts,
+      myUpvotedIds,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function dbCreateCommunityPost(post: CommunityPostItem): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/community_posts`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id: post.id,
+        user_id: post.userId,
+        author_name: post.authorName,
+        author_college: post.authorCollege,
+        author_role: post.authorRole,
+        author_avatar: post.authorAvatar,
+        topic: post.topic,
+        title: post.title,
+        body: post.body,
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbToggleCommunityUpvote(
+  postId: string,
+  userId: string,
+  upvote: boolean,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    if (upvote) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/community_post_upvotes`, {
+        method: 'POST',
+        headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+        body: JSON.stringify({ post_id: postId, user_id: userId }),
+      })
+      return res.ok
+    }
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/community_post_upvotes?post_id=eq.${encodeURIComponent(postId)}&user_id=eq.${encodeURIComponent(userId)}`,
+      { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbDeleteCommunityPost(postId: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/community_posts?id=eq.${encodeURIComponent(postId)}`, {
       method: 'DELETE',
       headers: getHeaders(undefined, 'return=minimal'),
     })

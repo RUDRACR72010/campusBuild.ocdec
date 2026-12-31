@@ -9,7 +9,20 @@ import pHackathon from '../signup-flow-web/assets/project-hackathon.jpg'
 import pPlacement from '../signup-flow-web/assets/project-placement.jpg'
 import pMessMate from '../signup-flow-web/assets/project-messmate.jpg'
 
-export type DashboardTab = 'home' | 'discover' | 'teammates' | 'teams' | 'messages' | 'hackathons' | 'profile' | 'admin'
+export type DashboardTab = 'home' | 'discover' | 'teammates' | 'teams' | 'messages' | 'hackathons' | 'community' | 'profile' | 'admin'
+
+export interface CommunityPostItem {
+  id: string
+  userId: string
+  authorName: string
+  authorCollege: string
+  authorRole: string
+  authorAvatar: string | null
+  topic: 'General' | 'Doubt' | 'Resource' | 'Showcase' | 'Hackathon' | 'Career'
+  title: string
+  body: string
+  createdAt: string
+}
 
 export interface HackathonItem {
   id: string
@@ -91,6 +104,7 @@ export interface ProjectItem {
   demoUrl?: string
   category?: 'Project' | 'Hackathon' | 'Startup' | 'Research'
   visibility?: 'public' | 'college_only'
+  memberRole?: 'Student' | 'Senior' | 'Alumni' | 'Mentor'
 }
 
 export interface ProjectCommentItem {
@@ -137,6 +151,7 @@ export interface TeammateItem {
   linkedinUrl?: string
   portfolioUrl?: string
   visibility?: 'public' | 'college_only'
+  memberRole?: 'Student' | 'Senior' | 'Alumni' | 'Mentor'
 }
 
 export const INITIAL_PROJECTS: ProjectItem[] = [

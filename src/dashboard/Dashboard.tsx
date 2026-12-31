@@ -57,6 +57,7 @@ import { InviteToProjectModal } from './InviteToProjectModal'
 import { HackathonsView } from './HackathonsView'
 import { AchievementsPanel } from './AchievementsPanel'
 import { StudentHomeDashboard } from './StudentHomeDashboard'
+import { CommunityHub } from './CommunityHub'
 import { isAdminEmail } from '../lib/supabaseAdmin'
 import {
   BellIcon,
@@ -126,18 +127,19 @@ function Avatar({ src, name, size = 36 }: { src: string | null; name: string; si
 
 const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof CompassIcon }[] = [
   { id: 'home', label: 'Dashboard', icon: UserIcon },
-  { id: 'discover', label: 'Discover Projects', icon: CompassIcon },
-  { id: 'teammates', label: 'Find Teammates', icon: UsersIcon },
-  { id: 'teams', label: 'My Teams', icon: LayersIcon },
-  { id: 'hackathons', label: 'Hackathons', icon: TrophyIcon },
-  { id: 'messages', label: 'Group Chats', icon: MessageIcon },
+  { id: 'discover', label: 'Discover', icon: CompassIcon },
+  { id: 'teammates', label: 'Teammates', icon: UsersIcon },
+  { id: 'teams', label: 'Teams', icon: LayersIcon },
+  { id: 'hackathons', label: 'Events', icon: TrophyIcon },
+  { id: 'community', label: 'Community', icon: MessageIcon },
+  { id: 'messages', label: 'Chats', icon: MessageIcon },
 ]
 
 export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogout }: DashboardProps) {
   const [tab, setTab] = useState<DashboardTab>(() => {
     try {
       const saved = localStorage.getItem('cb_active_tab_v1') as DashboardTab | null
-      const valid: DashboardTab[] = ['home', 'discover', 'teammates', 'teams', 'messages', 'hackathons', 'profile', 'admin']
+      const valid: DashboardTab[] = ['home', 'discover', 'teammates', 'teams', 'messages', 'hackathons', 'community', 'profile', 'admin']
       if (saved && valid.includes(saved)) return saved
     } catch {
       /* ignore */
@@ -242,6 +244,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [ideaCategory, setIdeaCategory] = useState<'Project' | 'Hackathon' | 'Startup' | 'Research'>('Project')
   const [ideaVisibility, setIdeaVisibility] = useState<'public' | 'college_only'>('public')
   const [editVisibility, setEditVisibility] = useState<'public' | 'college_only'>('public')
+  const [editMemberRole, setEditMemberRole] = useState<'Student' | 'Senior' | 'Alumni' | 'Mentor'>('Student')
   const [upvoteCounts, setUpvoteCounts] = useState<Record<string, number>>({})
   const [myUpvotedIds, setMyUpvotedIds] = useState<string[]>([])
   const [projectComments, setProjectComments] = useState<ProjectCommentItem[]>([])
@@ -373,6 +376,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         if (profile.year_branch) setEditYearBranch(profile.year_branch)
         if (profile.availability) setEditAvailability(profile.availability)
         if (profile.visibility === 'college_only' || profile.visibility === 'public') setEditVisibility(profile.visibility)
+        if (profile.member_role === 'Student' || profile.member_role === 'Senior' || profile.member_role === 'Alumni' || profile.member_role === 'Mentor') {
+          setEditMemberRole(profile.member_role)
+        }
         // Always sync saved profile photo from public.profiles so edited avatars persist after refresh!
         if (profile.avatar_url && profile.avatar_url !== user.photo) {
           onUpdateUser({ ...user, photo: profile.avatar_url })
@@ -1589,6 +1595,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         year_branch: editYearBranch.trim(),
         availability: editAvailability,
         visibility: editVisibility,
+        member_role: editMemberRole,
         avatar_url: user.photo,
       }).then((saved) => {
         notify(saved ? 'Profile saved to Supabase!' : 'Profile updated locally')
@@ -1604,7 +1611,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     teammates: ['Find Teammates', 'Connect with verified builders for your project or next hackathon.'],
     teams: ['My Teams', 'Manage your posted project ideas and pending join requests.'],
     messages: ['Group Chats', 'Collaborate in real time with your cross-college project teams.'],
-    hackathons: ['Hackathons', 'Discover upcoming hackathons and form winning cross-college teams.'],
+    hackathons: ['Opportunities & Hackathons', 'Discover hackathons, internships, workshops, and form winning cross-college teams.'],
+    community: ['Community & Leaderboard', 'Ask doubts, share resources, upvote posts, and climb the campus builder rankings.'],
     profile: ['Your Profile', 'Keep your college and skills up to date for better team matches.'],
     admin: ['Admin Panel', 'Monitor students, projects, requests, chats, and workspace activity across CampusBuild.'],
   }
@@ -1819,7 +1827,17 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       setShowProfileMenu(false)
                     }}
                   >
-                    <TrophyIcon size={15} /> Hackathons
+                    <TrophyIcon size={15} /> Hackathons &amp; Events
+                  </button>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-medium hover:bg-slate-100 cursor-pointer"
+                    onClick={() => {
+                      setTab('community')
+                      setShowProfileMenu(false)
+                    }}
+                  >
+                    <MessageIcon size={15} /> Forum &amp; Leaderboard
                   </button>
                   <button
                     type="button"
@@ -2954,6 +2972,31 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                 </motion.div>
               )}
 
+              {tab === 'community' && (
+                <motion.div
+                  key="community"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22 }}
+                >
+                  <CommunityHub
+                    userId={supabaseUserId}
+                    userName={user.name}
+                    userCollege={editCollege || user.college}
+                    userRole={editMemberRole}
+                    userAvatar={user.photo}
+                    isLiveDb={isLiveDb}
+                    contacts={contacts}
+                    projects={projects}
+                    friendIdsCount={friendIds.length}
+                    myProjectsCount={myProjects.length}
+                    onNotify={notify}
+                    onOpenStudent={(student) => setViewingStudent(student)}
+                  />
+                </motion.div>
+              )}
+
               {tab === 'admin' && isAdminEmail(user.email) && (
                 <motion.div
                   key="admin"
@@ -3104,6 +3147,25 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 onClick={() => setEditAvailability(status)}
                               >
                                 {status}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5">
+                          <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
+                            Your Role
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            {(['Student', 'Senior', 'Alumni', 'Mentor'] as const).map((role) => (
+                              <button
+                                key={role}
+                                type="button"
+                                className="cb-chip"
+                                data-on={editMemberRole === role ? '' : undefined}
+                                onClick={() => setEditMemberRole(role)}
+                              >
+                                {role}
                               </button>
                             ))}
                           </div>
