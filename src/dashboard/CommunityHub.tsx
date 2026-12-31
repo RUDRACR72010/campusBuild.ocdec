@@ -37,12 +37,24 @@ const LOCAL_POSTS_KEY = 'cb_community_posts_v1'
 
 const initialsOf = (name: string) =>
   name
+    .replace(/\s*\(you\)\s*/gi, ' ')
     .trim()
     .split(/\s+/)
     .filter(Boolean)
     .map((p) => p[0]!.toUpperCase())
     .slice(0, 2)
     .join('')
+
+const KNOWN_ACRONYMS = new Set(['iit', 'nit', 'iiit', 'bits', 'dtu', 'vit', 'srm', 'aktu', 'lpcps', 'bhu', 'du', 'jnu', 'nsut', 'amity', 'cu', 'lpu'])
+const formatCollege = (raw?: string | null) => {
+  const clean = (raw || '').trim().replace(/\s+/g, ' ')
+  if (!clean) return 'College not set'
+  const low = clean.toLowerCase()
+  if (low === 'your college' || low === 'not set' || low === 'college not set') return 'College not set'
+  if (KNOWN_ACRONYMS.has(low)) return low.toUpperCase()
+  if (/^[a-z0-9]{1,8}$/i.test(low) && /\d/.test(low) && !/\s/.test(low)) return 'College not set'
+  return clean
+}
 
 export function CommunityHub({
   userId,
@@ -203,9 +215,9 @@ export function CommunityHub({
   const collegeRankings = useMemo(() => {
     const map = new Map<string, { college: string; builders: number; projects: number; score: number }>()
     for (const row of leaderboard) {
-      const clean = row.college.trim()
+      const clean = formatCollege(row.college)
       const norm = clean.toLowerCase()
-      if (!clean || norm === 'your college' || norm === 'college not set') continue
+      if (!clean || norm === 'college not set') continue
       const cur = map.get(norm) ?? { college: clean, builders: 0, projects: 0, score: 0 }
       cur.builders += 1
       cur.projects += row.projects
@@ -384,7 +396,7 @@ export function CommunityHub({
                       )}
                     </div>
                     <div className="text-[11.5px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
-                      {row.college} · {row.projects} projects · {row.posts} posts
+                      {formatCollege(row.college)} · {row.projects} {row.projects === 1 ? 'project' : 'projects'} · {row.posts} {row.posts === 1 ? 'post' : 'posts'}
                     </div>
                   </div>
                   <span className="rounded-full px-2.5 py-1 text-[11.5px] font-bold text-[#1D4ED8] bg-blue-50 shrink-0">
@@ -418,7 +430,7 @@ export function CommunityHub({
                         #{idx + 1} {c.college}
                       </div>
                       <div className="text-[11.5px]" style={{ color: 'var(--cb-ink-3)' }}>
-                        {c.builders} builders · {c.projects} projects
+                        {c.builders} {c.builders === 1 ? 'builder' : 'builders'} · {c.projects} {c.projects === 1 ? 'project' : 'projects'}
                       </div>
                     </div>
                     <span className="text-[12px] font-bold text-[#1D4ED8] shrink-0">{c.score} pts</span>

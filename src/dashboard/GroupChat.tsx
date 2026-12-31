@@ -766,7 +766,7 @@ export function GroupChat({
 
           <label className="cb-search" style={{ width: '100%', height: 35 }}>
             <SearchIcon size={14} />
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search chats or messages…" />
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search chats…" />
           </label>
 
           <div className="cb-chat-tabs mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
@@ -958,7 +958,8 @@ export function GroupChat({
                 className="cb-btn-ghost"
                 style={{ height: 34, padding: '0 10px' }}
                 onClick={() => setShowInfo((s) => !s)}
-                aria-label="Group info"
+                aria-label={activeGroup.isDirect ? 'Chat info' : 'Group info'}
+                title={activeGroup.isDirect ? 'Chat info' : 'Group info'}
               >
                 <InfoIcon size={15} />
               </button>
@@ -966,26 +967,46 @@ export function GroupChat({
           </div>
 
           <div className="cb-chat-messages">
-            <div className="flex justify-center mb-3">
-              <span className="cb-sys-pill">Today</span>
-            </div>
-
-            {visibleMessages.map((m) => {
+            {visibleMessages.map((m, msgIdx) => {
+              const dateLabelFor = (iso?: string) => {
+                if (!iso) return 'Today'
+                const d = new Date(iso)
+                if (Number.isNaN(d.getTime())) return 'Today'
+                const now = new Date()
+                const todayKey = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+                const msgKey = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+                const diffDays = Math.round((todayKey - msgKey) / 86400000)
+                if (diffDays === 0) return 'Today'
+                if (diffDays === 1) return 'Yesterday'
+                return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+              }
+              const curDay = dateLabelFor(m.createdAt)
+              const prevDay = msgIdx > 0 ? dateLabelFor(visibleMessages[msgIdx - 1]?.createdAt) : ''
+              const showDateDivider = msgIdx === 0 || curDay !== prevDay
+              const datePill = showDateDivider ? (
+                <div className="flex justify-center my-2.5">
+                  <span className="cb-sys-pill">{curDay}</span>
+                </div>
+              ) : null
               if (m.system) {
                 return (
-                  <div key={m.id} className="flex justify-center my-2.5">
-                    <span className="cb-sys-pill">{m.text}</span>
+                  <div key={m.id}>
+                    {datePill}
+                    <div className="flex justify-center my-2.5">
+                      <span className="cb-sys-pill">{m.text}</span>
+                    </div>
                   </div>
                 )
               }
               return (
-                <motion.div
-                  key={m.id}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.16 }}
-                  className={`cb-msg-row ${m.isMe ? 'cb-msg-row--me flex justify-end' : 'cb-msg-row--them flex justify-start'} mb-3`}
-                >
+                <div key={m.id}>
+                  {datePill}
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16 }}
+                    className={`cb-msg-row ${m.isMe ? 'cb-msg-row--me flex justify-end' : 'cb-msg-row--them flex justify-start'} mb-3`}
+                  >
                   <div className={`relative flex flex-col max-w-[78%] sm:max-w-[70%] ${m.isMe ? 'items-end' : 'items-start'}`}>
                     {!m.deleted && (
                       <div className="cb-msg-actions">
@@ -1202,7 +1223,8 @@ export function GroupChat({
                       </div>
                     )}
                   </div>
-                </motion.div>
+                  </motion.div>
+                </div>
               )
             })}
 

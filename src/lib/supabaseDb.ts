@@ -137,6 +137,15 @@ const formatMsgTime = (iso: string) => {
   }
 }
 
+const formatCollegeClean = (raw?: string | null) => {
+  const clean = (raw || '').trim().replace(/\s+/g, ' ')
+  if (!clean) return 'College not set'
+  const low = clean.toLowerCase()
+  const acronyms = new Set(['iit', 'nit', 'iiit', 'bits', 'dtu', 'vit', 'srm', 'aktu', 'lpcps', 'bhu', 'du', 'jnu', 'nsut', 'amity', 'cu', 'lpu'])
+  if (acronyms.has(low)) return low.toUpperCase()
+  return clean
+}
+
 export function rowToChatMessage(row: MessageRow, currentUserId: string | null): ChatMessage {
   return {
     id: row.id,
@@ -145,6 +154,7 @@ export function rowToChatMessage(row: MessageRow, currentUserId: string | null):
     senderAvatar: row.sender_avatar,
     text: row.deleted ? 'This message was deleted' : row.text,
     time: formatMsgTime(row.created_at),
+    createdAt: row.created_at,
     isMe: Boolean(currentUserId && row.sender_id === currentUserId),
     read: true,
     deleted: row.deleted,
@@ -191,7 +201,7 @@ function rowToProject(row: ProjectRow, currentUserId: string | null, fallbackCov
     membersCount: row.members_count ?? 1,
     maxMembers: row.max_members ?? 4,
     stage: row.stage ?? 'Idea',
-    timeline: row.timeline ?? '4â€“6 weeks',
+    timeline: row.timeline ?? '4–6 weeks',
     isMine: Boolean(currentUserId && row.owner_id === currentUserId),
     githubUrl: row.github_url ?? '',
     figmaUrl: row.figma_url ?? '',
@@ -664,7 +674,7 @@ export async function dbFetchConversations(
       return {
         id: c.id,
         name: other ? other.name : c.name,
-        subtitle: other ? `${other.college} Â· Direct Message` : c.subtitle || `${members.length} members`,
+        subtitle: other ? `${formatCollegeClean(other.college)} · Direct Message` : c.subtitle || `${members.length} members`,
         description: c.description || undefined,
         avatar: other?.avatar || c.avatar || fallbackCovers[idx % fallbackCovers.length]!,
         unread: 0,

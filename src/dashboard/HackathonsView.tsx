@@ -14,6 +14,13 @@ interface HackathonsViewProps {
 
 const MODES: ('All' | HackathonItem['mode'])[] = ['All', 'Online', 'Hybrid', 'In-Person']
 
+const formatDeadline = (raw?: string) => {
+  const clean = (raw || '').trim()
+  if (!clean || clean.toLowerCase() === 'open') return 'Open'
+  if (/\b20\d{2}\b/.test(clean)) return clean
+  return `${clean} 2027`
+}
+
 const safeExternalUrl = (raw?: string) => {
   const t = (raw || '').trim()
   if (!t) return ''
@@ -128,11 +135,26 @@ export function HackathonsView({
             {showSavedOnly ? 'You haven’t joined any hackathons yet.' : 'No hackathons posted yet.'}
           </p>
           <p className="mt-1 text-[13px]" style={{ color: 'var(--cb-ink-3)' }}>
-            Share an upcoming college or online hackathon so students can team up across campuses!
+            {showSavedOnly
+              ? 'Browse all upcoming hackathons and click Join to start forming your team!'
+              : 'Share an upcoming college or online hackathon so students can team up across campuses!'}
           </p>
-          <button type="button" className="cb-btn-primary mt-4" onClick={() => setShowCreate(true)}>
-            <PlusIcon size={15} /> Post First Hackathon
-          </button>
+          {showSavedOnly ? (
+            <button
+              type="button"
+              className="cb-btn-primary mt-4"
+              onClick={() => {
+                setShowSavedOnly(false)
+                setModeFilter('All')
+              }}
+            >
+              Browse All Hackathons
+            </button>
+          ) : (
+            <button type="button" className="cb-btn-primary mt-4" onClick={() => setShowCreate(true)}>
+              <PlusIcon size={15} /> Post First Hackathon
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -177,7 +199,7 @@ export function HackathonsView({
                 )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-3 text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
-                  <span>📅 Deadline: <strong style={{ color: 'var(--cb-ink)' }}>{h.deadline}</strong></span>
+                  <span>📅 Deadline: <strong style={{ color: 'var(--cb-ink)' }}>{formatDeadline(h.deadline)}</strong></span>
                   <span>👥 Team ≤ {h.maxTeamSize}</span>
                 </div>
 

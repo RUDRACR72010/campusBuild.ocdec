@@ -77,22 +77,22 @@ export function StudentProfileModal({
       >
         {/* Banner */}
         <div
-          className="relative h-24"
+          className="relative h-24 rounded-t-[24px]"
           style={{ background: 'linear-gradient(125deg, #0f172a 0%, #1d4ed8 65%, #3b82f6 100%)' }}
         >
           <button
             type="button"
             onClick={onClose}
-            className="absolute right-3.5 top-3.5 grid size-8 place-items-center rounded-full bg-white/90 text-slate-900 cursor-pointer hover:bg-white"
+            className="absolute right-3.5 top-3.5 grid size-8 place-items-center rounded-full bg-white/90 text-slate-900 cursor-pointer hover:bg-white z-20"
             aria-label="Close profile"
           >
             <XIcon size={16} />
           </button>
         </div>
 
-        <div className="px-5 sm:px-6 pb-6">
+        <div className="relative px-5 sm:px-6 pb-6">
           {/* Avatar + Status */}
-          <div className="-mt-10 flex items-end justify-between gap-3">
+          <div className="-mt-10 relative z-10 flex items-end justify-between gap-3">
             <div className="rounded-full p-1 bg-white shadow-md shrink-0">
               {student.avatar ? (
                 <img

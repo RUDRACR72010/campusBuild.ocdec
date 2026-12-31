@@ -46,6 +46,7 @@ export interface ChatMessage {
   senderAvatar: string | null
   text: string
   time: string
+  createdAt?: string
   isMe?: boolean
   read?: boolean
   deleted?: boolean
