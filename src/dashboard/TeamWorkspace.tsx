@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import type { ProjectItem, ProjectTaskItem } from './data'
+import type { ProjectItem, ProjectMilestoneItem, ProjectTaskItem } from './data'
 import { PROJECT_COVERS } from './data'
 import {
+  dbCreateProjectMilestone,
   dbCreateProjectTask,
+  dbDeleteProjectMilestone,
   dbDeleteProjectTask,
+  dbFetchProjectMilestones,
   dbFetchProjectTasks,
+  dbToggleProjectMilestone,
   dbUpdateProjectTaskStatus,
   dbUpdateProjectWorkspace,
 } from '../lib/supabaseDb'
@@ -67,6 +71,72 @@ export function TeamWorkspace({
   const [figmaUrl, setFigmaUrl] = useState(project.figmaUrl || '')
   const [demoUrl, setDemoUrl] = useState(project.demoUrl || '')
   const [editingLinks, setEditingLinks] = useState(false)
+  const [milestones, setMilestones] = useState<ProjectMilestoneItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(`cb_milestones_${project.id}`)
+      return raw ? (JSON.parse(raw) as ProjectMilestoneItem[]) : []
+    } catch {
+      return []
+    }
+  })
+  const [msTitle, setMsTitle] = useState('')
+  const [msDueDate, setMsDueDate] = useState('')
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`cb_milestones_${project.id}`, JSON.stringify(milestones))
+    } catch {
+      /* ignore */
+    }
+  }, [project.id, milestones])
+
+  useEffect(() => {
+    let cancelled = false
+    void dbFetchProjectMilestones(project.id).then((remote) => {
+      if (cancelled || remote === null) return
+      setMilestones(remote)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [project.id])
+
+  const addMilestone = () => {
+    const title = msTitle.trim()
+    if (!title) return
+    const next: ProjectMilestoneItem = {
+      id: `ms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      projectId: project.id,
+      title,
+      dueDate: msDueDate.trim(),
+      completed: false,
+      createdAt: new Date().toISOString(),
+    }
+    setMilestones((prev) => [...prev, next])
+    setMsTitle('')
+    setMsDueDate('')
+    if (isLiveTasks && userId) {
+      void dbCreateProjectMilestone(next, userId)
+    }
+    onNotify('Milestone added!')
+  }
+
+  const toggleMilestone = (id: string) => {
+    const cur = milestones.find((m) => m.id === id)
+    if (!cur) return
+    const nextVal = !cur.completed
+    setMilestones((prev) => prev.map((m) => (m.id === id ? { ...m, completed: nextVal } : m)))
+    if (isLiveTasks) {
+      void dbToggleProjectMilestone(id, nextVal)
+    }
+  }
+
+  const removeMilestone = (id: string) => {
+    setMilestones((prev) => prev.filter((m) => m.id !== id))
+    if (isLiveTasks) {
+      void dbDeleteProjectMilestone(id)
+    }
+  }
 
   // Save local fallback copy
   useEffect(() => {
@@ -535,6 +605,86 @@ export function TeamWorkspace({
               </div>
             )
           })}
+        </div>
+
+        {/* Project Milestones */}
+        <div className="mt-6 pt-5 border-t" style={{ borderColor: 'var(--cb-line)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="su-display text-[15.5px] font-bold">Milestones &amp; Due Dates</h3>
+              <p className="text-[12px]" style={{ color: 'var(--cb-ink-3)' }}>
+                {milestones.filter((m) => m.completed).length}/{milestones.length} completed
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px_auto] gap-2 mb-3">
+            <input
+              className="cb-input"
+              style={{ height: 36, fontSize: 13 }}
+              placeholder="Add milestone (e.g., Beta Launch)"
+              value={msTitle}
+              onChange={(e) => setMsTitle(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && addMilestone()}
+            />
+            <input
+              type="date"
+              className="cb-input"
+              style={{ height: 36, fontSize: 12.5 }}
+              value={msDueDate}
+              onChange={(e) => setMsDueDate(e.target.value)}
+            />
+            <button type="button" className="cb-btn-ghost justify-center" style={{ height: 36, fontSize: 12.5 }} onClick={addMilestone}>
+              <PlusIcon size={13} /> Add Milestone
+            </button>
+          </div>
+
+          {milestones.length > 0 && (
+            <div className="space-y-2">
+              {milestones.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 bg-white"
+                  style={{ borderColor: 'var(--cb-line)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleMilestone(m.id)}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <span
+                      className="grid size-5 place-items-center rounded-md border shrink-0 transition"
+                      style={{
+                        background: m.completed ? '#16a34a' : '#fff',
+                        borderColor: m.completed ? '#16a34a' : 'var(--cb-line-2)',
+                        color: '#fff',
+                      }}
+                    >
+                      {m.completed && <CheckIcon size={11} />}
+                    </span>
+                    <span className={`text-[13px] font-semibold truncate ${m.completed ? 'line-through text-slate-400' : ''}`}>
+                      {m.title}
+                    </span>
+                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {m.dueDate && (
+                      <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-slate-100 text-slate-600">
+                        📅 {m.dueDate}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeMilestone(m.id)}
+                      className="text-slate-300 hover:text-red-500 cursor-pointer"
+                      aria-label="Delete milestone"
+                    >
+                      <TrashIcon size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </motion.div>
     </motion.div>

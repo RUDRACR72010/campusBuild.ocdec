@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Real-world Supabase data layer for CampusBuild.
  * Handles:
  *  - Real student profiles directory
@@ -6,7 +6,7 @@
  *  - Real team invites
  *  - Real conversations, group chats, DMs, and persisted messages
  */
-import type { ChatGroup, ChatMember, ChatMessage, HackathonItem, ProjectItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
+import type { ChatGroup, ChatMember, ChatMessage, HackathonItem, ProjectCommentItem, ProjectItem, ProjectMilestoneItem, ProjectTaskItem, TeammateItem, TeamSlot } from '../dashboard/data'
 import { isSupabaseConfigured, loadToken, supabaseFetchUser } from './supabaseAuth'
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? ''
@@ -26,6 +26,7 @@ export interface ProfileRow {
   year_branch?: string | null
   avatar_url?: string | null
   availability?: string | null
+  visibility?: 'public' | 'college_only' | null
 }
 
 export interface FriendRequestItem {
@@ -75,6 +76,8 @@ interface ProjectRow {
   github_url?: string | null
   figma_url?: string | null
   demo_url?: string | null
+  category?: 'Project' | 'Hackathon' | 'Startup' | 'Research' | null
+  visibility?: 'public' | 'college_only' | null
 }
 
 export interface MessageRow {
@@ -191,6 +194,8 @@ function rowToProject(row: ProjectRow, currentUserId: string | null, fallbackCov
     githubUrl: row.github_url ?? '',
     figmaUrl: row.figma_url ?? '',
     demoUrl: row.demo_url ?? '',
+    category: row.category ?? 'Project',
+    visibility: row.visibility ?? 'public',
   }
 }
 
@@ -199,7 +204,7 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
   if (!isSupabaseConfigured()) return null
   try {
     const filter = excludeUserId ? `&id=neq.${encodeURIComponent(excludeUserId)}` : ''
-    const cols = 'id,name,username,college,skills,bio,github_url,linkedin_url,portfolio_url,year_branch,avatar_url,availability'
+    const cols = 'id,name,username,college,skills,bio,github_url,linkedin_url,portfolio_url,year_branch,avatar_url,availability,visibility'
     const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=${cols}&order=updated_at.desc${filter}`, {
       method: 'GET',
       headers: getHeaders(),
@@ -223,6 +228,7 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
       githubUrl: p.github_url || '',
       linkedinUrl: p.linkedin_url || '',
       portfolioUrl: p.portfolio_url || '',
+      visibility: p.visibility === 'college_only' ? 'college_only' : 'public',
     }))
   } catch {
     return null
@@ -273,6 +279,8 @@ export async function dbCreateProject(project: ProjectItem, ownerId: string): Pr
         max_members: project.maxMembers,
         stage: project.stage,
         timeline: project.timeline,
+        category: project.category ?? 'Project',
+        visibility: project.visibility ?? 'public',
       }),
     })
     return res.ok
@@ -1272,3 +1280,194 @@ export async function dbRespondToProjectInvitation(
   }
 }
 
+
+// ----------------------------------------------------------------------------
+// Idea Incubator: Upvotes & Comments + Team Workspace Milestones
+// ----------------------------------------------------------------------------
+
+export async function dbFetchProjectUpvotes(
+  currentUserId: string | null,
+): Promise<{ counts: Record<string, number>; myUpvotedIds: string[] } | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_upvotes?select=project_id,user_id`, {
+      method: 'GET',
+      headers: getHeaders(),
+    })
+    if (!res.ok) return null
+    const rows = (await res.json()) as { project_id: string; user_id: string }[]
+    const counts: Record<string, number> = {}
+    const myUpvotedIds: string[] = []
+    for (const r of rows) {
+      counts[r.project_id] = (counts[r.project_id] ?? 0) + 1
+      if (currentUserId && r.user_id === currentUserId) {
+        myUpvotedIds.push(r.project_id)
+      }
+    }
+    return { counts, myUpvotedIds }
+  } catch {
+    return null
+  }
+}
+
+export async function dbToggleProjectUpvote(
+  projectId: string,
+  userId: string,
+  upvote: boolean,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    if (upvote) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/project_upvotes`, {
+        method: 'POST',
+        headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+        body: JSON.stringify({ project_id: projectId, user_id: userId }),
+      })
+      return res.ok
+    }
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_upvotes?project_id=eq.${encodeURIComponent(projectId)}&user_id=eq.${encodeURIComponent(userId)}`,
+      { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbFetchProjectComments(projectId: string): Promise<ProjectCommentItem[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_comments?project_id=eq.${encodeURIComponent(projectId)}&select=*&order=created_at.asc`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as {
+      id: string
+      project_id: string
+      user_id: string
+      author_name: string
+      author_college: string
+      author_avatar: string | null
+      text: string
+      created_at: string
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      userId: r.user_id,
+      authorName: r.author_name,
+      authorCollege: r.author_college || '',
+      authorAvatar: r.author_avatar ?? null,
+      text: r.text,
+      createdAt: r.created_at,
+    }))
+  } catch {
+    return null
+  }
+}
+
+export async function dbCreateProjectComment(
+  comment: ProjectCommentItem,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_comments`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id: comment.id,
+        project_id: comment.projectId,
+        user_id: comment.userId,
+        author_name: comment.authorName,
+        author_college: comment.authorCollege,
+        author_avatar: comment.authorAvatar,
+        text: comment.text,
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbFetchProjectMilestones(projectId: string): Promise<ProjectMilestoneItem[] | null> {
+  if (!isSupabaseConfigured() || !loadToken()) return null
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_milestones?project_id=eq.${encodeURIComponent(projectId)}&select=*&order=created_at.asc`,
+      { method: 'GET', headers: getHeaders() },
+    )
+    if (!res.ok) return null
+    const rows = (await res.json()) as {
+      id: string
+      project_id: string
+      title: string
+      due_date: string
+      completed: boolean
+      created_at: string
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      title: r.title,
+      dueDate: r.due_date || '',
+      completed: Boolean(r.completed),
+      createdAt: r.created_at,
+    }))
+  } catch {
+    return null
+  }
+}
+
+export async function dbCreateProjectMilestone(
+  ms: ProjectMilestoneItem,
+  createdBy: string,
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_milestones`, {
+      method: 'POST',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({
+        id: ms.id,
+        project_id: ms.projectId,
+        title: ms.title,
+        due_date: ms.dueDate,
+        completed: ms.completed,
+        created_by: createdBy,
+      }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbToggleProjectMilestone(id: string, completed: boolean): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_milestones?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: getHeaders(undefined, 'return=minimal'),
+      body: JSON.stringify({ completed }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function dbDeleteProjectMilestone(id: string): Promise<boolean> {
+  if (!isSupabaseConfigured() || !loadToken()) return false
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_milestones?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getHeaders(undefined, 'return=minimal'),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}

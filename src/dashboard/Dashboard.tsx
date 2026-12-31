@@ -1,7 +1,7 @@
 import './dashboard.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { BRAND, SKILLS } from '../signup-flow-web/data'
+import { BRAND } from '../signup-flow-web/data'
 import { Logo, LogoMark } from '../signup-flow-web/parts'
 import type { AccountResult } from '../signup-flow-web/useSignupFlow'
 import {
@@ -9,6 +9,7 @@ import {
   dbCreateConversation,
   dbCreateHackathon,
   dbCreateProject,
+  dbCreateProjectComment,
   dbFetchConversations,
   dbFetchDirectoryProfiles,
   dbFetchFriendData,
@@ -17,9 +18,11 @@ import {
   dbFetchInvitedIds,
   dbFetchMyRequests,
   dbFetchProfile,
+  dbFetchProjectComments,
   dbFetchProjectInvitations,
   dbFetchProjects,
   dbFetchProjectTasks,
+  dbFetchProjectUpvotes,
   dbGetCurrentUserId,
   dbRemoveTeamInvite,
   dbRequestJoinProject,
@@ -30,6 +33,7 @@ import {
   dbSendProjectInvitation,
   dbSendTeamInvite,
   dbToggleHackathonRegistration,
+  dbToggleProjectUpvote,
   dbUpdateMessage,
   dbUpdateProjectMembersCount,
   dbUpsertProfile,
@@ -43,7 +47,8 @@ import {
 import { getSupabaseClient } from '../lib/supabaseClient'
 import { isSupabaseConfigured } from '../lib/supabaseAuth'
 import { uploadCampusImage } from '../lib/supabaseStorage'
-import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type HackathonItem, type ProjectItem, type ProjectTaskItem, type TeammateItem } from './data'
+import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type HackathonItem, type ProjectCommentItem, type ProjectItem, type ProjectTaskItem, type TeammateItem } from './data'
+import { computeProjectMatch, computeTeammateMatch, MARKETPLACE_SKILLS, PROJECT_CATEGORIES } from './matching'
 import { GroupChat } from './GroupChat'
 import { TeamWorkspace } from './TeamWorkspace'
 import { AdminPanel } from './AdminPanel'
@@ -143,6 +148,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [skillFilter, setSkillFilter] = useState<string>('All')
   const [collegeScope, setCollegeScope] = useState<'all' | 'my_college' | 'cross_college'>('all')
   const [selectedCollege, setSelectedCollege] = useState<string>('All')
+  const [categoryFilter, setCategoryFilter] = useState<'All' | 'Project' | 'Hackathon' | 'Startup' | 'Research'>('All')
+  const [sortByMatch, setSortByMatch] = useState<boolean>(true)
   const [networkTab, setNetworkTab] = useState<'discover' | 'connections' | 'requests'>('discover')
   const [projects, setProjects] = useState<ProjectItem[]>(() => (isSupabaseConfigured() ? [] : INITIAL_PROJECTS))
   const [contacts, setContacts] = useState<TeammateItem[]>(() => {
@@ -232,6 +239,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [uploadingCover, setUploadingCover] = useState(false)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [ideaMax, setIdeaMax] = useState(4)
+  const [ideaCategory, setIdeaCategory] = useState<'Project' | 'Hackathon' | 'Startup' | 'Research'>('Project')
+  const [ideaVisibility, setIdeaVisibility] = useState<'public' | 'college_only'>('public')
+  const [editVisibility, setEditVisibility] = useState<'public' | 'college_only'>('public')
+  const [upvoteCounts, setUpvoteCounts] = useState<Record<string, number>>({})
+  const [myUpvotedIds, setMyUpvotedIds] = useState<string[]>([])
+  const [projectComments, setProjectComments] = useState<ProjectCommentItem[]>([])
+  const [commentDraft, setCommentDraft] = useState('')
   const [slotSkills, setSlotSkills] = useState<string[]>(['Backend', 'UI/UX', 'AI / ML', 'App Dev', 'DevOps'])
   const [customSlotSkills, setCustomSlotSkills] = useState<string[]>(['', '', '', '', ''])
 
@@ -300,7 +314,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         return
       }
       const myIds = (remoteProjects ?? []).filter((p) => p.isMine).map((p) => p.id)
-      const [myReqs, invIds, profile, convs, incoming, friendData, projInvData, hackData] = await Promise.all([
+      const [myReqs, invIds, profile, convs, incoming, friendData, projInvData, hackData, upvoteData] = await Promise.all([
         dbFetchMyRequests(uid),
         dbFetchInvitedIds(uid),
         dbFetchProfile(uid),
@@ -309,8 +323,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         dbFetchFriendData(uid),
         dbFetchProjectInvitations(uid),
         dbFetchHackathons(uid),
+        dbFetchProjectUpvotes(uid),
       ])
       if (cancelled) return
+      if (upvoteData) {
+        setUpvoteCounts(upvoteData.counts)
+        setMyUpvotedIds(upvoteData.myUpvotedIds)
+      }
       if (hackData) {
         setHackathons(hackData.items)
         setRegisteredHackIds(hackData.registeredIds)
@@ -353,6 +372,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         if (profile.portfolio_url) setEditPortfolio(profile.portfolio_url)
         if (profile.year_branch) setEditYearBranch(profile.year_branch)
         if (profile.availability) setEditAvailability(profile.availability)
+        if (profile.visibility === 'college_only' || profile.visibility === 'public') setEditVisibility(profile.visibility)
         // Always sync saved profile photo from public.profiles so edited avatars persist after refresh!
         if (profile.avatar_url && profile.avatar_url !== user.photo) {
           onUpdateUser({ ...user, photo: profile.avatar_url })
@@ -769,9 +789,63 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
   }, [projects, contacts])
 
+  // Load Idea Incubator comments whenever opening a project detail modal
+  useEffect(() => {
+    if (!selectedProject) {
+      setProjectComments([])
+      setCommentDraft('')
+      return
+    }
+    let cancelled = false
+    if (!isLiveDb || !supabaseUserId) return
+    void dbFetchProjectComments(selectedProject.id).then((list) => {
+      if (!cancelled && list !== null) setProjectComments(list)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedProject, isLiveDb, supabaseUserId])
+
+  const handleToggleUpvote = (projectId: string) => {
+    const already = myUpvotedIds.includes(projectId)
+    const nextUpvote = !already
+    setMyUpvotedIds((prev) => (nextUpvote ? [...prev, projectId] : prev.filter((id) => id !== projectId)))
+    setUpvoteCounts((prev) => ({ ...prev, [projectId]: Math.max(0, (prev[projectId] ?? 0) + (nextUpvote ? 1 : -1)) }))
+    if (isLiveDb && supabaseUserId) {
+      void dbToggleProjectUpvote(projectId, supabaseUserId, nextUpvote)
+    }
+  }
+
+  const handlePostComment = () => {
+    if (!selectedProject) return
+    const text = commentDraft.trim()
+    if (!text) return
+    const next: ProjectCommentItem = {
+      id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      projectId: selectedProject.id,
+      userId: supabaseUserId ?? 'me',
+      authorName: user.name,
+      authorCollege: editCollege || user.college,
+      authorAvatar: user.photo,
+      text,
+      createdAt: new Date().toISOString(),
+    }
+    setProjectComments((prev) => [...prev, next])
+    setCommentDraft('')
+    if (isLiveDb && supabaseUserId) {
+      void dbCreateProjectComment(next)
+    }
+    notify('Feedback posted!')
+  }
+
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return projects.filter((p) => {
+    const list = projects.filter((p) => {
+      // Enforce College-Only privacy (owner always sees their own project)
+      if (p.visibility === 'college_only' && !p.isMine && !isSameCollege(p.college)) {
+        return false
+      }
+      const matchCat = categoryFilter === 'All' || (p.category || 'Project') === categoryFilter
       const matchSkill = skillFilter === 'All' || p.lookingFor.includes(skillFilter)
       const matchCollegeName = selectedCollege === 'All' || normalizeCollege(p.college) === normalizeCollege(selectedCollege)
       const itemHasCollege = isRealCollegeName(p.college)
@@ -787,13 +861,25 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         p.summary.toLowerCase().includes(q) ||
         p.college.toLowerCase().includes(q) ||
         p.lookingFor.some((s) => s.toLowerCase().includes(q))
-      return matchSkill && matchCollegeName && matchScope && matchQuery
+      return matchCat && matchSkill && matchCollegeName && matchScope && matchQuery
     })
-  }, [projects, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search])
+    if (sortByMatch) {
+      return [...list].sort(
+        (a, b) =>
+          computeProjectMatch(editSkills, editCollege || user.college, b) -
+          computeProjectMatch(editSkills, editCollege || user.college, a),
+      )
+    }
+    return list
+  }, [projects, categoryFilter, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search, sortByMatch, editSkills, editCollege, user.college])
 
   const filteredTeammates = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return contacts.filter((t) => {
+    const list = contacts.filter((t) => {
+      // Enforce College-Only privacy on student profiles
+      if (t.visibility === 'college_only' && !isSameCollege(t.college)) {
+        return false
+      }
       const matchSkill = skillFilter === 'All' || t.skills.includes(skillFilter)
       const matchCollegeName = selectedCollege === 'All' || normalizeCollege(t.college) === normalizeCollege(selectedCollege)
       const itemHasCollege = isRealCollegeName(t.college)
@@ -810,7 +896,15 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         t.skills.some((s) => s.toLowerCase().includes(q))
       return matchSkill && matchCollegeName && matchScope && matchQuery
     })
-  }, [contacts, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search])
+    if (sortByMatch) {
+      return [...list].sort(
+        (a, b) =>
+          computeTeammateMatch(editSkills, editCollege || user.college, b) -
+          computeTeammateMatch(editSkills, editCollege || user.college, a),
+      )
+    }
+    return list
+  }, [contacts, skillFilter, selectedCollege, collegeScope, myCollegeNorm, hasRealCollege, search, sortByMatch, editSkills, editCollege, user.college])
 
   const connectedTeammates = useMemo(
     () => contacts.filter((t) => friendIds.includes(t.id)),
@@ -1416,6 +1510,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       stage: 'Idea',
       timeline: '4–6 weeks',
       isMine: true,
+      category: ideaCategory,
+      visibility: ideaVisibility,
     }
     setProjects((prev) => [nextProject, ...prev])
     if (supabaseUserId) {
@@ -1453,6 +1549,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     setIdeaSummary('')
     setIdeaCoverUrl('')
     setIdeaMax(4)
+    setIdeaCategory('Project')
+    setIdeaVisibility('public')
     setSlotSkills(['Backend', 'UI/UX', 'AI / ML', 'App Dev', 'DevOps'])
     setCustomSlotSkills(['', '', '', '', ''])
     setShowPostModal(false)
@@ -1490,6 +1588,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
         portfolio_url: editPortfolio.trim(),
         year_branch: editYearBranch.trim(),
         availability: editAvailability,
+        visibility: editVisibility,
         avatar_url: user.photo,
       }).then((saved) => {
         notify(saved ? 'Profile saved to Supabase!' : 'Profile updated locally')
@@ -1897,13 +1996,38 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     )}
                   </div>
 
-                  {/* Skill filters */}
-                  <div className="flex flex-wrap items-center gap-2 mb-6">
-                    {['All', ...SKILLS].map((s) => (
+                  {/* Category + Best Match Sort */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(['All', ...PROJECT_CATEGORIES] as const).map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          className="cb-chip"
+                          data-on={categoryFilter === cat ? '' : undefined}
+                          onClick={() => setCategoryFilter(cat)}
+                        >
+                          {cat === 'Startup' ? '🚀 Startup' : cat === 'Research' ? '🔬 Research' : cat === 'Hackathon' ? '🏆 Hackathon' : cat}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="cb-chip"
+                      data-on={sortByMatch ? '' : undefined}
+                      onClick={() => setSortByMatch((v) => !v)}
+                    >
+                      ✨ Best Match
+                    </button>
+                  </div>
+
+                  {/* Skill filters (Expanded Marketplace) */}
+                  <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5">
+                    {['All', ...MARKETPLACE_SKILLS].map((s) => (
                       <button
                         key={s}
                         type="button"
-                        className="cb-chip"
+                        className="cb-chip shrink-0"
                         data-on={skillFilter === s ? '' : undefined}
                         onClick={() => setSkillFilter(s)}
                       >
@@ -1930,8 +2054,22 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                               className="absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-semibold text-white"
                               style={{ background: 'rgba(15, 23, 42, 0.78)', backdropFilter: 'blur(6px)' }}
                             >
-                              {project.stage}
+                              {project.category && project.category !== 'Project' ? `${project.category} · ` : ''}{project.stage}
                             </span>
+                            <span
+                              className="absolute left-3 bottom-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-sm"
+                              style={{ background: 'rgba(37,99,235,0.92)', color: '#fff' }}
+                            >
+                              {computeProjectMatch(editSkills, editCollege || user.college, project)}% Match
+                            </span>
+                            {project.visibility === 'college_only' && (
+                              <span
+                                className="absolute right-3 bottom-2.5 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                                style={{ background: 'rgba(15,23,42,0.82)', color: '#fff' }}
+                              >
+                                🔒 Campus Only
+                              </span>
+                            )}
                             <span
                               className="absolute right-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm"
                               style={{ background: 'rgba(255,255,255,0.95)', color: '#0f172a' }}
@@ -2000,7 +2138,23 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
 
                             <div className="mt-auto flex items-center justify-between gap-3 pt-4 border-t mt-4" style={{ borderColor: 'var(--cb-line)' }}>
                               <div className="flex items-center gap-2 min-w-0">
-                                <Avatar src={project.ownerAvatar} name={project.ownerName} size={28} />
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    handleToggleUpvote(project.id)
+                                  }}
+                                  className="rounded-lg border px-2 py-1 text-[11.5px] font-bold cursor-pointer transition shrink-0"
+                                  style={
+                                    myUpvotedIds.includes(project.id)
+                                      ? { background: 'rgba(37,99,235,0.12)', borderColor: '#2563EB', color: '#1D4ED8' }
+                                      : { background: '#fff', borderColor: 'var(--cb-line-2)', color: 'var(--cb-ink-2)' }
+                                  }
+                                  title="Upvote idea"
+                                >
+                                  ▲ {upvoteCounts[project.id] ?? 0}
+                                </button>
+                                <Avatar src={project.ownerAvatar} name={project.ownerName} size={26} />
                                 <span className="truncate text-[12.5px] font-medium" style={{ color: 'var(--cb-ink-2)' }}>
                                   {project.ownerName}
                                 </span>
@@ -2146,12 +2300,20 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                   </div>
 
                   {networkTab === 'discover' && (
-                    <div className="flex flex-wrap items-center gap-2 mb-6">
-                      {['All', ...SKILLS].map((s) => (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-5">
+                      <button
+                        type="button"
+                        className="cb-chip shrink-0"
+                        data-on={sortByMatch ? '' : undefined}
+                        onClick={() => setSortByMatch((v) => !v)}
+                      >
+                        ✨ Best Match
+                      </button>
+                      {['All', ...MARKETPLACE_SKILLS].map((s) => (
                         <button
                           key={s}
                           type="button"
-                          className="cb-chip"
+                          className="cb-chip shrink-0"
                           data-on={skillFilter === s ? '' : undefined}
                           onClick={() => setSkillFilter(s)}
                         >
@@ -2287,6 +2449,12 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 <div className="flex items-center gap-1.5">
                                   <span className="su-display truncate text-[16px] font-bold hover:text-[#2563EB]">{t.name}</span>
                                   <VerifiedIcon size={15} />
+                                  <span
+                                    className="ml-auto rounded-full px-2 py-0.5 text-[10.5px] font-bold shrink-0"
+                                    style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}
+                                  >
+                                    {computeTeammateMatch(editSkills, editCollege || user.college, t)}% Match
+                                  </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                   <span
@@ -2369,6 +2537,12 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 <div className="flex items-center gap-1.5">
                                   <span className="su-display truncate text-[16px] font-bold hover:text-[#2563EB]">{t.name}</span>
                                   <VerifiedIcon size={15} />
+                                  <span
+                                    className="ml-auto rounded-full px-2 py-0.5 text-[10.5px] font-bold shrink-0"
+                                    style={{ background: 'rgba(37,99,235,0.1)', color: '#1D4ED8' }}
+                                  >
+                                    {computeTeammateMatch(editSkills, editCollege || user.college, t)}% Match
+                                  </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                   <span
@@ -2853,8 +3027,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                           <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
                             Your Skills
                           </label>
-                          <div className="flex flex-wrap gap-2">
-                            {SKILLS.map((skill) => {
+                          <div className="flex flex-wrap gap-2 max-h-[160px] overflow-y-auto pr-1">
+                            {MARKETPLACE_SKILLS.map((skill) => {
                               const on = editSkills.includes(skill)
                               return (
                                 <button
@@ -2932,6 +3106,30 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 {status}
                               </button>
                             ))}
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5">
+                          <label className="block text-[12px] font-semibold uppercase tracking-[0.06em] mb-1.5" style={{ color: 'var(--cb-ink-3)' }}>
+                            Profile Privacy
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              className="cb-chip"
+                              data-on={editVisibility === 'public' ? '' : undefined}
+                              onClick={() => setEditVisibility('public')}
+                            >
+                              🌐 Public (All Colleges)
+                            </button>
+                            <button
+                              type="button"
+                              className="cb-chip"
+                              data-on={editVisibility === 'college_only' ? '' : undefined}
+                              onClick={() => setEditVisibility('college_only')}
+                            >
+                              🔒 College Only
+                            </button>
                           </div>
                         </div>
 
@@ -3110,10 +3308,80 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       </div>
                     </div>
                   </div>
-                  <button type="button" className="cb-btn-primary" onClick={() => toggleRequestJoin(selectedProject)}>
-                    <SendIcon size={15} />
-                    {requestedIds.includes(selectedProject.id) ? 'Withdraw Request' : 'Send Join Request'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="cb-btn-ghost"
+                      style={{
+                        height: 38,
+                        padding: '0 12px',
+                        fontSize: 12.5,
+                        borderColor: myUpvotedIds.includes(selectedProject.id) ? '#2563EB' : undefined,
+                        color: myUpvotedIds.includes(selectedProject.id) ? '#1D4ED8' : undefined,
+                      }}
+                      onClick={() => handleToggleUpvote(selectedProject.id)}
+                    >
+                      ▲ {upvoteCounts[selectedProject.id] ?? 0}
+                    </button>
+                    <button type="button" className="cb-btn-primary" onClick={() => toggleRequestJoin(selectedProject)}>
+                      <SendIcon size={15} />
+                      {requestedIds.includes(selectedProject.id) ? 'Withdraw Request' : 'Send Join Request'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Idea Incubator: Public Feedback & Brainstorming Comments */}
+                <div className="mt-6 pt-4 border-t" style={{ borderColor: 'var(--cb-line)' }}>
+                  <div className="text-[12px] font-bold uppercase tracking-[0.06em] mb-2.5" style={{ color: 'var(--cb-ink-3)' }}>
+                    Idea Feedback &amp; Discussion ({projectComments.length})
+                  </div>
+                  <div className="space-y-2 max-h-[180px] overflow-y-auto mb-3 pr-1">
+                    {projectComments.length === 0 ? (
+                      <div className="text-[12.5px] py-2" style={{ color: 'var(--cb-ink-3)' }}>
+                        Be the first to share feedback or suggest an idea!
+                      </div>
+                    ) : (
+                      projectComments.map((c) => (
+                        <div key={c.id} className="rounded-xl p-2.5 border bg-slate-50" style={{ borderColor: 'var(--cb-line)' }}>
+                          <div className="flex items-center gap-2">
+                            <Avatar src={c.authorAvatar} name={c.authorName} size={22} />
+                            <span className="text-[12px] font-bold">{c.authorName}</span>
+                            {c.authorCollege && (
+                              <span className="text-[11px]" style={{ color: 'var(--cb-ink-3)' }}>
+                                · {c.authorCollege}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-[12.5px]" style={{ color: 'var(--cb-ink-2)' }}>
+                            {c.text}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      className="cb-input"
+                      style={{ height: 36, fontSize: 13 }}
+                      placeholder="Give feedback or ask a question…"
+                      value={commentDraft}
+                      onChange={(e) => setCommentDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          handlePostComment()
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="cb-btn-ghost shrink-0"
+                      style={{ height: 36, padding: '0 12px', fontSize: 12.5 }}
+                      onClick={handlePostComment}
+                    >
+                      Post
+                    </button>
+                  </div>
                 </div>
               </div>
             </motion.div>
@@ -3255,6 +3523,39 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     </label>
                   </div>
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                      Category
+                    </label>
+                    <select
+                      className="cb-input"
+                      style={{ height: 40, fontSize: 13 }}
+                      value={ideaCategory}
+                      onChange={(e) => setIdeaCategory(e.target.value as 'Project' | 'Hackathon' | 'Startup' | 'Research')}
+                    >
+                      {PROJECT_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                      Visibility
+                    </label>
+                    <select
+                      className="cb-input"
+                      style={{ height: 40, fontSize: 13 }}
+                      value={ideaVisibility}
+                      onChange={(e) => setIdeaVisibility(e.target.value as 'public' | 'college_only')}
+                    >
+                      <option value="public">🌐 Public (All Colleges)</option>
+                      <option value="college_only">🔒 College Only</option>
+                    </select>
+                  </div>
+                </div>
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-[12px] font-semibold" style={{ color: 'var(--cb-ink-2)' }}>
@@ -3334,7 +3635,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                 })
                               }}
                             >
-                              {SKILLS.map((skill) => (
+                              {MARKETPLACE_SKILLS.map((skill) => (
                                 <option key={skill} value={skill}>
                                   {skill}
                                 </option>

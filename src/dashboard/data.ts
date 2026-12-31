@@ -89,6 +89,28 @@ export interface ProjectItem {
   githubUrl?: string
   figmaUrl?: string
   demoUrl?: string
+  category?: 'Project' | 'Hackathon' | 'Startup' | 'Research'
+  visibility?: 'public' | 'college_only'
+}
+
+export interface ProjectCommentItem {
+  id: string
+  projectId: string
+  userId: string
+  authorName: string
+  authorCollege: string
+  authorAvatar: string | null
+  text: string
+  createdAt: string
+}
+
+export interface ProjectMilestoneItem {
+  id: string
+  projectId: string
+  title: string
+  dueDate: string
+  completed: boolean
+  createdAt: string
 }
 
 export interface ProjectTaskItem {
@@ -114,6 +136,7 @@ export interface TeammateItem {
   githubUrl?: string
   linkedinUrl?: string
   portfolioUrl?: string
+  visibility?: 'public' | 'college_only'
 }
 
 export const INITIAL_PROJECTS: ProjectItem[] = [
