@@ -2212,10 +2212,13 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                               </h3>
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              <span className="text-[13.5px] sm:text-[12.5px] font-semibold" style={{ color: '#1d4ed8' }}>
-                                {project.college}
+                              <span
+                                className="text-[13.5px] sm:text-[12.5px] font-semibold"
+                                style={{ color: isRealCollegeName(project.college) ? '#1d4ed8' : 'var(--cb-ink-3)' }}
+                              >
+                                {displayCollege(project.college)}
                               </span>
-                              {hasRealCollege && project.college.trim().toLowerCase() !== 'your college' && (
+                              {hasRealCollege && isRealCollegeName(project.college) && (
                                 <span
                                   className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
                                   style={
@@ -2459,7 +2462,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="su-display text-[15px] font-bold truncate">{fr.name}</span>
-                                  {hasRealCollege && fr.college.trim().toLowerCase() !== 'your college' && (
+                                  {hasRealCollege && isRealCollegeName(fr.college) && (
                                     <span
                                       className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
                                       style={
@@ -2473,7 +2476,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                                   )}
                                 </div>
                                 <div className="text-[12px] truncate" style={{ color: 'var(--cb-ink-3)' }}>
-                                  {fr.college}
+                                  {displayCollege(fr.college)}
                                 </div>
                               </div>
                             </div>
@@ -3327,7 +3330,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                       connectedTeammates.filter(
                         (t) =>
                           hasRealCollege &&
-                          t.college.trim().toLowerCase() !== 'your college' &&
+                          isRealCollegeName(t.college) &&
                           !isSameCollege(t.college),
                       ).length
                     }
@@ -3411,8 +3414,8 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
               </div>
               <div className="p-6">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold" style={{ color: 'var(--cb-accent)' }}>
-                    {selectedProject.college} · {selectedProject.timeline}
+                  <span className="text-[12.5px] font-semibold" style={{ color: isRealCollegeName(selectedProject.college) ? 'var(--cb-accent)' : 'var(--cb-ink-3)' }}>
+                    {displayCollege(selectedProject.college)} · {selectedProject.timeline}
                   </span>
                   <span className="rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold" style={{ background: 'var(--cb-field)', color: 'var(--cb-ink-2)' }}>
                     {selectedProject.membersCount}/{selectedProject.maxMembers} joined
@@ -3573,7 +3576,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
             student={viewingStudent}
             projects={projects}
             isSameCollege={isSameCollege(viewingStudent.college)}
-            showCollegeBadge={Boolean(hasRealCollege && viewingStudent.college.trim().toLowerCase() !== 'your college')}
+            showCollegeBadge={Boolean(hasRealCollege && isRealCollegeName(viewingStudent.college))}
             isConnected={friendIds.includes(viewingStudent.id)}
             isRequested={invitedIds.includes(viewingStudent.id)}
             canInviteToProject={myProjects.length > 0}

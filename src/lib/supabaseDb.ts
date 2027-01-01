@@ -216,7 +216,7 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
   if (!isSupabaseConfigured()) return null
   try {
     const filter = excludeUserId ? `&id=neq.${encodeURIComponent(excludeUserId)}` : ''
-    const cols = 'id,name,username,college,skills,bio,github_url,linkedin_url,portfolio_url,year_branch,avatar_url,availability,visibility'
+    const cols = 'id,name,username,college,skills,bio,github_url,linkedin_url,portfolio_url,year_branch,avatar_url,availability,visibility,member_role'
     const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?select=${cols}&order=updated_at.desc${filter}`, {
       method: 'GET',
       headers: getHeaders(),
@@ -241,6 +241,10 @@ export async function dbFetchDirectoryProfiles(excludeUserId?: string | null): P
       linkedinUrl: p.linkedin_url || '',
       portfolioUrl: p.portfolio_url || '',
       visibility: p.visibility === 'college_only' ? 'college_only' : 'public',
+      memberRole:
+        p.member_role === 'Senior' || p.member_role === 'Alumni' || p.member_role === 'Mentor'
+          ? p.member_role
+          : 'Student',
     }))
   } catch {
     return null
