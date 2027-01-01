@@ -1344,10 +1344,10 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
     }
     setRequestedIds((ids) => [...ids, project.id])
     if (supabaseUserId) {
-      void dbRequestJoinProject(project.id, supabaseUserId, joinNote.trim()).then((ok) => {
+      void dbRequestJoinProject(project.id, supabaseUserId, joinNote.trim()).then(({ ok, error }) => {
         if (!ok) {
           setRequestedIds((ids) => ids.filter((id) => id !== project.id))
-          notify('Could not send join request. Please try again.')
+          notify(`Could not send join request: ${error || 'please try again'}`)
         }
       })
     }
@@ -1463,12 +1463,16 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       [hackathonId]: Math.max(0, (prev[hackathonId] ?? 0) + (nextRegister ? 1 : -1)),
     }))
     if (supabaseUserId && isLiveDb) {
-      void dbToggleHackathonRegistration(hackathonId, supabaseUserId, nextRegister).then((ok) => {
+      void dbToggleHackathonRegistration(hackathonId, supabaseUserId, nextRegister).then(({ ok, error }) => {
         if (!ok) {
           setRegisteredHackIds((prev) =>
             isJoined ? [...prev, hackathonId] : prev.filter((id) => id !== hackathonId),
           )
-          notify('Could not update hackathon status.')
+          setHackRegCounts((prev) => ({
+            ...prev,
+            [hackathonId]: Math.max(0, (prev[hackathonId] ?? 0) + (nextRegister ? -1 : 1)),
+          }))
+          notify(`Could not update hackathon status: ${error || 'please try again'}`)
         }
       })
     }

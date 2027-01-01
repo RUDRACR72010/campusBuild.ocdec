@@ -420,17 +420,33 @@ export async function dbRespondToRequest(
   }
 }
 
-export async function dbRequestJoinProject(projectId: string, userId: string, note: string): Promise<boolean> {
-  if (!isSupabaseConfigured() || !loadToken()) return false
+export async function dbRequestJoinProject(
+  projectId: string,
+  userId: string,
+  note: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !loadToken()) return { ok: false, error: 'Please sign in first.' }
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/project_requests`, {
-      method: 'POST',
-      headers: getHeaders(undefined, 'return=minimal'),
-      body: JSON.stringify({ project_id: projectId, user_id: userId, note }),
-    })
-    return res.ok
-  } catch {
-    return false
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/project_requests?on_conflict=project_id,user_id`,
+      {
+        method: 'POST',
+        headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+        body: JSON.stringify({
+          project_id: projectId,
+          user_id: userId,
+          note,
+          status: 'pending',
+        }),
+      },
+    )
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      return { ok: false, error: text || `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
   }
 }
 
@@ -872,28 +888,39 @@ export async function dbToggleHackathonRegistration(
   hackathonId: string,
   userId: string,
   register: boolean,
-): Promise<boolean> {
-  if (!isSupabaseConfigured() || !loadToken()) return false
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured() || !loadToken()) return { ok: false, error: 'Please sign in first.' }
   try {
     if (register) {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/hackathon_registrations`, {
-        method: 'POST',
-        headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
-        body: JSON.stringify({
-          hackathon_id: hackathonId,
-          user_id: userId,
-          status: 'looking_for_team',
-        }),
-      })
-      return res.ok
+      const res = await fetch(
+        `${SUPABASE_URL}/rest/v1/hackathon_registrations?on_conflict=hackathon_id,user_id`,
+        {
+          method: 'POST',
+          headers: getHeaders(undefined, 'return=minimal,resolution=merge-duplicates'),
+          body: JSON.stringify({
+            hackathon_id: hackathonId,
+            user_id: userId,
+            status: 'looking_for_team',
+          }),
+        },
+      )
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        return { ok: false, error: text || `HTTP ${res.status}` }
+      }
+      return { ok: true }
     }
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/hackathon_registrations?hackathon_id=eq.${encodeURIComponent(hackathonId)}&user_id=eq.${encodeURIComponent(userId)}`,
       { method: 'DELETE', headers: getHeaders(undefined, 'return=minimal') },
     )
-    return res.ok
-  } catch {
-    return false
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      return { ok: false, error: text || `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
   }
 }
 
