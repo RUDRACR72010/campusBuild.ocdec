@@ -175,18 +175,18 @@ begin
      'India''s biggest nationwide student innovation hackathon solving real government and industry problem statements.', 'https://sih.gov.in'),
     ('seed-h2', v_uid, 'HackCBS 8.0', 'SSCBS Delhi', 'In-Person', 'New Delhi', '₹2,50,000', '28 Jan', 4,
      '36-hour flagship student hackathon with AI, Web3, FinTech, and Open Innovation tracks.', 'https://hackcbs.tech'),
-    ('seed-h3', v_uid, 'BuildWithAI Campus Sprint', 'GDG On Campus', 'Online', 'Remote', '₹50,000', '18 Jan', 3,
-     'Weekend virtual sprint focused on building useful Gemini and RAG apps for college life.', ''),
-    ('seed-h4', v_uid, 'HackNITR 6.0', 'NIT Rourkela', 'Hybrid', 'Odisha', '₹3,00,000', '10 Feb', 4,
-     'One of Eastern India''s largest student-run hackathons with swag, mentorship, and live demos.', ''),
-    ('seed-h5', v_uid, 'Designathon UX Challenge', 'BITS Design Club', 'Online', 'Remote', '₹40,000', '22 Jan', 3,
-     '24-hour Figma & product-thinking sprint exclusively for UI/UX designers and frontend builders.', ''),
-    ('seed-h6', v_uid, 'FinTech Startup Weekend', 'IIT Bombay E-Cell', 'In-Person', 'Mumbai', '₹1,50,000', '05 Feb', 5,
-     'Pitch, validate, and build a working fintech MVP in 48 hours with startup founders and VCs.', ''),
-    ('seed-h7', v_uid, 'CyberCTF & Security Jam', 'IIIT Hyderabad', 'Online', 'Remote', '₹75,000', '30 Jan', 4,
-     'Capture-the-Flag security competition covering web exploitation, crypto, and cloud hardening.', ''),
-    ('seed-h8', v_uid, 'GreenTech IoT Makeathon', 'VIT Vellore', 'In-Person', 'Vellore', '₹1,20,000', '12 Feb', 4,
-     'Hardware + software buildathon focused on solar, water, and hostel energy sustainability.', '')
+    ('seed-h3', v_uid, 'BuildWithAI Campus Sprint', 'GDG On Campus', 'Online', 'Remote', '', '18 Jan', 3,
+     'Weekend virtual sprint focused on building useful Gemini and RAG apps for college life.', 'https://gdg.community.dev'),
+    ('seed-h4', v_uid, 'HackNITR 6.0', 'NIT Rourkela', 'Hybrid', 'Odisha', '', '10 Feb', 4,
+     'One of Eastern India''s largest student-run hackathons with swag, mentorship, and live demos.', 'https://hacknitr.com'),
+    ('seed-h5', v_uid, 'Designathon UX Challenge', 'BITS Design Club', 'Online', 'Remote', '', '22 Jan', 3,
+     '24-hour Figma & product-thinking sprint exclusively for UI/UX designers and frontend builders.', 'https://unstop.com/hackathons'),
+    ('seed-h6', v_uid, 'FinTech Startup Weekend', 'IIT Bombay E-Cell', 'In-Person', 'Mumbai', '', '05 Feb', 5,
+     'Pitch, validate, and build a working fintech MVP in 48 hours with startup founders and VCs.', 'https://www.ecell.in'),
+    ('seed-h7', v_uid, 'CyberCTF & Security Jam', 'IIIT Hyderabad', 'Online', 'Remote', '', '30 Jan', 4,
+     'Capture-the-Flag security competition covering web exploitation, crypto, and cloud hardening.', 'https://ctftime.org'),
+    ('seed-h8', v_uid, 'GreenTech IoT Makeathon', 'VIT Vellore', 'In-Person', 'Vellore', '', '12 Feb', 4,
+     'Hardware + software buildathon focused on solar, water, and hostel energy sustainability.', 'https://devfolio.co/hackathons')
     on conflict (id) do nothing;
   end if;
 

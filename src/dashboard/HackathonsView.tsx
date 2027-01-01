@@ -21,6 +21,17 @@ const formatDeadline = (raw?: string) => {
   return `${clean} 2027`
 }
 
+const DEFAULT_EVENT_LINKS: Record<string, string> = {
+  'seed-h1': 'https://sih.gov.in',
+  'seed-h2': 'https://hackcbs.tech',
+  'seed-h3': 'https://gdg.community.dev',
+  'seed-h4': 'https://hacknitr.com',
+  'seed-h5': 'https://unstop.com/hackathons',
+  'seed-h6': 'https://www.ecell.in',
+  'seed-h7': 'https://ctftime.org',
+  'seed-h8': 'https://devfolio.co/hackathons',
+}
+
 const safeExternalUrl = (raw?: string) => {
   const t = (raw || '').trim()
   if (!t) return ''
@@ -161,7 +172,7 @@ export function HackathonsView({
           {filtered.map((h) => {
             const joined = registeredIds.includes(h.id)
             const count = registrationCounts[h.id] ?? (joined ? 1 : 0)
-            const extUrl = safeExternalUrl(h.registerUrl)
+            const extUrl = safeExternalUrl(h.registerUrl || DEFAULT_EVENT_LINKS[h.id])
             return (
               <div key={h.id} className="cb-card p-5 flex flex-col">
                 <div className="flex items-start justify-between gap-2">
@@ -177,14 +188,6 @@ export function HackathonsView({
                   >
                     {h.mode} · {h.location}
                   </span>
-                  {h.prizePool && (
-                    <span
-                      className="rounded-full px-2.5 py-0.5 text-[11px] font-bold shrink-0"
-                      style={{ background: 'rgba(245,158,11,0.14)', color: '#b45309' }}
-                    >
-                      {h.prizePool}
-                    </span>
-                  )}
                 </div>
 
                 <h3 className="su-display mt-3 text-[18px] font-bold leading-snug">{h.title}</h3>
