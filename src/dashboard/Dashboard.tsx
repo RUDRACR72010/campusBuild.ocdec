@@ -45,7 +45,7 @@ import {
   type ProjectInvitationItem,
 } from '../lib/supabaseDb'
 import { getSupabaseClient } from '../lib/supabaseClient'
-import { isSupabaseConfigured } from '../lib/supabaseAuth'
+import { isSupabaseConfigured, supabaseDeleteOwnAccount } from '../lib/supabaseAuth'
 import { uploadCampusImage } from '../lib/supabaseStorage'
 import { INITIAL_GROUPS, INITIAL_PROJECTS, PROJECT_COVERS, TEAMMATES, type ChatGroup, type ChatMessage, type DashboardTab, type HackathonItem, type ProjectCommentItem, type ProjectItem, type ProjectTaskItem, type TeammateItem } from './data'
 import { computeProjectMatch, computeTeammateMatch, MARKETPLACE_SKILLS, PROJECT_CATEGORIES } from './matching'
@@ -223,6 +223,9 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
   const [workspaceProject, setWorkspaceProject] = useState<ProjectItem | null>(null)
   const [joinNote, setJoinNote] = useState('')
   const [showPostModal, setShowPostModal] = useState(false)
+  const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deletingAccount, setDeletingAccount] = useState(false)
   const [ideaErrors, setIdeaErrors] = useState<{ title?: string; summary?: string }>({})
   const ideaTitleRef = useRef<HTMLInputElement>(null)
   const ideaSummaryRef = useRef<HTMLTextAreaElement>(null)
@@ -761,6 +764,7 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       setShowPostModal(false)
       setViewingStudent(null)
       setInvitingStudent(null)
+      setShowDeleteModal(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -1663,6 +1667,34 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
       return
     }
     notify('Profile updated')
+  }
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE' || deletingAccount) return
+    setDeletingAccount(true)
+    if (isSupabaseConfigured() && supabaseUserId) {
+      const res = await supabaseDeleteOwnAccount()
+      if (!res.ok) {
+        setDeletingAccount(false)
+        notify(`Could not delete account: ${res.error || 'please try again'}`)
+        return
+      }
+    }
+    try {
+      const raw = localStorage.getItem('cb_local_accounts_v1')
+      if (raw) {
+        const list = (JSON.parse(raw) as { email: string }[]).filter(
+          (a) => a.email.toLowerCase() !== user.email.toLowerCase(),
+        )
+        localStorage.setItem('cb_local_accounts_v1', JSON.stringify(list))
+      }
+    } catch {
+      /* ignore */
+    }
+    setDeletingAccount(false)
+    setShowDeleteModal(false)
+    setDeleteConfirmText('')
+    onLogout()
   }
 
   const headers: Record<DashboardTab, [string, string]> = {
@@ -3326,6 +3358,33 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                     </div>
                   </div>
 
+                  {/* Danger Zone — Permanent Account Deletion */}
+                  <div
+                    className="cb-card p-5 sm:p-6 mt-5"
+                    style={{ borderColor: 'rgba(220,38,38,0.22)', background: 'rgba(254,242,242,0.55)' }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="su-display text-[16px] font-bold text-red-700">
+                          Delete Account Permanently
+                        </h3>
+                        <p className="mt-1 text-[12.5px] leading-relaxed text-red-600/85">
+                          This permanently deletes your profile, projects, requests, posts, and account data. This action cannot be undone.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteConfirmText('')
+                          setShowDeleteModal(true)
+                        }}
+                        className="rounded-xl border border-red-300 bg-white px-4 py-2 text-[13px] font-semibold text-red-600 hover:bg-red-600 hover:text-white hover:border-red-600 transition cursor-pointer shrink-0"
+                      >
+                        Delete Account
+                      </button>
+                    </div>
+                  </div>
+
                   <AchievementsPanel
                     projectsPostedCount={myProjects.length}
                     joinedTeamsCount={joinedProjects.length}
@@ -3900,6 +3959,80 @@ export function Dashboard({ user, initialTab = 'discover', onUpdateUser, onLogou
                 </button>
                 <button type="button" className="cb-btn-primary" onClick={submitIdea}>
                   Publish Idea
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Permanent Delete Account Confirmation Modal */}
+      <AnimatePresence>
+        {showDeleteModal && (
+          <motion.div
+            className="cb-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => !deletingAccount && setShowDeleteModal(false)}
+          >
+            <motion.div
+              className="cb-modal p-6"
+              style={{ maxWidth: 440, width: 'calc(100vw - 24px)' }}
+              initial={{ scale: 0.94, y: 16, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 10, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="su-display text-[19px] font-bold text-red-700">
+                    Permanently Delete Account?
+                  </h2>
+                  <p className="mt-1 text-[13px] leading-relaxed" style={{ color: 'var(--cb-ink-2)' }}>
+                    Your profile (<strong>{user.email}</strong>), posted projects, comments, posts, and chats will be deleted forever. This cannot be undone.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => setShowDeleteModal(false)}
+                  className="grid size-8 place-items-center rounded-full hover:bg-slate-100 cursor-pointer shrink-0"
+                  aria-label="Close"
+                >
+                  <XIcon size={17} />
+                </button>
+              </div>
+
+              <div className="mt-4">
+                <label className="block text-[12px] font-semibold mb-1.5" style={{ color: 'var(--cb-ink-2)' }}>
+                  Type <strong>DELETE</strong> to confirm
+                </label>
+                <input
+                  className="cb-input focus:!border-red-500"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  autoFocus
+                />
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  className="cb-btn-ghost"
+                  disabled={deletingAccount}
+                  onClick={() => setShowDeleteModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteConfirmText.trim().toUpperCase() !== 'DELETE' || deletingAccount}
+                  onClick={() => void handleDeleteAccount()}
+                  className="rounded-xl bg-red-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-red-700 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {deletingAccount ? 'Deleting…' : 'Delete Forever'}
                 </button>
               </div>
             </motion.div>

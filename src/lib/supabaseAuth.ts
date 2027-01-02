@@ -288,6 +288,24 @@ export function supabaseSignInWithGitHub(): void {
   window.location.href = `${SUPABASE_URL}/auth/v1/authorize?provider=github&redirect_to=${redirectTo}`
 }
 
+/** Permanently deletes the currently authenticated user's own account via Supabase RPC. */
+export async function supabaseDeleteOwnAccount(): Promise<{ ok: boolean; error?: string }> {
+  const token = loadToken()
+  if (!isSupabaseConfigured() || !token) return { ok: false, error: 'Please sign in first.' }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/delete_own_account`, {
+      method: 'POST',
+      headers: getHeaders(token),
+      body: JSON.stringify({}),
+    })
+    if (!res.ok) return { ok: false, error: await parseError(res) }
+    saveToken(undefined)
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' }
+  }
+}
+
 /** Signs out the current Supabase Auth session. */
 export async function supabaseSignOut(): Promise<void> {
   const token = loadToken()
