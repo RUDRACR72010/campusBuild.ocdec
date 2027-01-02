@@ -175,9 +175,13 @@ export async function sendCode(email: string): Promise<{ ok: boolean; mode: 'ema
   return { ok: true, mode: 'demo' }
 }
 
-export async function verifyCode(code: string, email: string): Promise<{ ok: boolean; error?: string }> {
+export async function verifyCode(
+  code: string,
+  email: string,
+  options?: { isSignup?: boolean },
+): Promise<{ ok: boolean; error?: string }> {
   if (IS_REAL_AUTH) {
-    return supabaseVerifyOtp(email, code)
+    return supabaseVerifyOtp(email, code, options)
   }
   const ok = await wait(VERIFY_MS, code === CODE)
   return { ok, error: ok ? undefined : 'That code isn’t right. Try again.' }

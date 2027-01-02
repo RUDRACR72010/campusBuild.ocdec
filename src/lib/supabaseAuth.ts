@@ -29,6 +29,7 @@ interface SupabaseAuthError {
 interface SupabaseUser {
   id: string
   email?: string
+  created_at?: string
   user_metadata?: {
     name?: string
     username?: string
@@ -110,8 +111,12 @@ export async function supabaseSendOtp(email: string): Promise<{ ok: boolean; err
   return { ok: true }
 }
 
-/** Verifies the 6-digit email OTP code via Supabase Auth. */
-export async function supabaseVerifyOtp(email: string, token: string): Promise<{ ok: boolean; error?: string }> {
+/** Verifies the email OTP code via Supabase Auth. Blocks password overwrite if email already exists during signup. */
+export async function supabaseVerifyOtp(
+  email: string,
+  token: string,
+  options?: { isSignup?: boolean },
+): Promise<{ ok: boolean; error?: string }> {
   const res = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
     method: 'POST',
     headers: getHeaders(),
@@ -123,6 +128,21 @@ export async function supabaseVerifyOtp(email: string, token: string): Promise<{
   })
   if (!res.ok) return { ok: false, error: await parseError(res) }
   const data = (await res.json()) as SupabaseSessionResponse
+
+  // Guard: during Sign Up, refuse to overwrite an already-registered account's password
+  if (options?.isSignup && data.user) {
+    const createdMs = data.user.created_at ? Date.parse(data.user.created_at) : NaN
+    const isOldAccount = Number.isFinite(createdMs) && Date.now() - createdMs > 5 * 60 * 1000
+    const hasExistingProfile = Boolean(data.user.user_metadata?.username)
+    if (isOldAccount || hasExistingProfile) {
+      saveToken(undefined)
+      return {
+        ok: false,
+        error: 'This email is already registered. Please use Log in (or Forgot password).',
+      }
+    }
+  }
+
   if (data.access_token) saveToken(data.access_token, data.refresh_token)
   return { ok: true }
 }

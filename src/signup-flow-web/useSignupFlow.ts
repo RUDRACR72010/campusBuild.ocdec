@@ -372,7 +372,7 @@ export function useSignupFlow({ ref, particles, onAccount, onOpenDashboard }: { 
     if (v.current.code.length !== 8 || v.current.busy || v.current.finale) return
     v.current.busy = true
     setCodeStatus('verifying')
-    verifyCode(v.current.code, v.current.email).then((res) => {
+    verifyCode(v.current.code, v.current.email, { isSignup: true }).then((res) => {
       v.current.busy = false
       const r = root()
       if (!res.ok) {

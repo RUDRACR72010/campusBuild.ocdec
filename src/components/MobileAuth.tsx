@@ -90,7 +90,7 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
     }
     setErr('')
     setBusy(true)
-    const res = await verifyCode(email.trim(), otp.trim())
+    const res = await verifyCode(otp.trim(), email.trim(), { isSignup: true })
     setBusy(false)
     if (!res.ok) {
       setErr(res.error || 'Invalid verification code.')
