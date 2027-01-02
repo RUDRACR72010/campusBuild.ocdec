@@ -4,7 +4,7 @@ import gsap from 'gsap'
 import { AVATARS, PERSONA, PHOTO_FILE } from './data'
 import { clampCrop, cropToDataUrl, type CropState } from './crop'
 import { EDITOR } from './layout'
-import { CHECK_MS, EMAIL_RULE, USERNAME_RULE, checkUsername, createAccount, logIn, requestPasswordReset, sendCode, suggestUsernames, uploadAvatar, verifyCode } from './service'
+import { CHECK_MS, EMAIL_RULE, USERNAME_RULE, checkUsername, createAccount, logIn, requestPasswordReset, sendCode, suggestUsernames, uploadAvatar, validateEmailForOtp, verifyCode } from './service'
 import { dropIntoCircle, enterPage, flyAvatar, flyCrop, otpSuccess, placePanel, shake, slidePanel, stepChange, takeover } from './choreography'
 
 export type Mode = 'login' | 'signup'
@@ -312,7 +312,8 @@ export function useSignupFlow({ ref, particles, onAccount, onOpenDashboard }: { 
       const n = v.current.name.trim()
       const e = v.current.email.trim()
       if (n.length < 2) return fail('name', 'Enter your full name', '[data-part="field-name"]')
-      if (!EMAIL_RULE.test(e)) return fail('email', 'Enter a valid email address', '[data-part="field-email"]')
+      const emailCheck = validateEmailForOtp(e)
+      if (!emailCheck.ok) return fail('email', emailCheck.error || 'Enter a valid email address', '[data-part="field-email"]')
       if (v.current.password.length < 8) return fail('password', 'Password must be at least 8 characters', '[data-part="field-password"]')
       const u = v.current.username
       if (!u) return fail('username', 'Choose a username', '[data-part="username-field"]')
@@ -480,8 +481,16 @@ export function useSignupFlow({ ref, particles, onAccount, onOpenDashboard }: { 
   function resend() {
     if (resendLeft > 0 || v.current.busy) return
     setToast(false)
+    const emailCheck = validateEmailForOtp(v.current.email)
+    if (!emailCheck.ok) {
+      fail('email', emailCheck.error || 'Enter a valid email address', '[data-part="field-email"]')
+      return
+    }
     sendCode(v.current.email).then((res) => {
-      if (!res.ok) return
+      if (!res.ok) {
+        fail('email', res.error || 'Could not send OTP code', '[data-part="field-email"]')
+        return
+      }
       startResend()
       if (res.mode === 'demo') setToast(true)
     })

@@ -110,9 +110,65 @@ export function suggestUsernames(name: string, wanted: string): string[] {
   return [...new Set(ideas)].filter((u) => !TAKEN.has(u) && USERNAME_RULE.test(u)).slice(0, 3)
 }
 
+const COMMON_EMAIL_TYPOS: Record<string, string> = {
+  'gamil.com': 'gmail.com',
+  'gmial.com': 'gmail.com',
+  'gamail.com': 'gmail.com',
+  'gmaill.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'gmail.om': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'gmail.in': 'gmail.com',
+  'yaho.com': 'yahoo.com',
+  'yahoo.con': 'yahoo.com',
+  'yhoo.com': 'yahoo.com',
+  'outlok.com': 'outlook.com',
+  'outlook.con': 'outlook.com',
+  'hotmal.com': 'hotmail.com',
+  'hotmail.con': 'hotmail.com',
+  'iclod.com': 'icloud.com',
+}
+
+const BLOCKED_EMAIL_DOMAINS = new Set([
+  'example.com',
+  'example.org',
+  'test.com',
+  'fake.com',
+  'invalid.com',
+  'mailinator.com',
+  'tempmail.com',
+])
+
+export function validateEmailForOtp(rawEmail: string): { ok: boolean; error?: string } {
+  const email = rawEmail.trim().toLowerCase()
+  if (!email) return { ok: false, error: 'Enter your email address' }
+  if (!EMAIL_RULE.test(email) || email.includes('..')) {
+    return { ok: false, error: 'Enter a valid email address (e.g., name@gmail.com)' }
+  }
+  const [local = '', domain = ''] = email.split('@')
+  if (!local || local.startsWith('.') || local.endsWith('.') || !domain || domain.startsWith('.') || domain.endsWith('.')) {
+    return { ok: false, error: 'Enter a valid email address (e.g., name@gmail.com)' }
+  }
+  const suggestion = COMMON_EMAIL_TYPOS[domain]
+  if (suggestion) {
+    return { ok: false, error: `Invalid email domain "${domain}". Did you mean "${suggestion}"?` }
+  }
+  if (BLOCKED_EMAIL_DOMAINS.has(domain)) {
+    return { ok: false, error: `Please use a real email address, not "${domain}".` }
+  }
+  return { ok: true }
+}
+
 export async function sendCode(email: string): Promise<{ ok: boolean; mode: 'email' | 'demo'; error?: string }> {
+  const cleanEmail = email.trim().toLowerCase()
+  const check = validateEmailForOtp(cleanEmail)
+  if (!check.ok) {
+    return { ok: false, mode: IS_REAL_AUTH ? 'email' : 'demo', error: check.error || 'Enter a valid email address' }
+  }
   if (IS_REAL_AUTH) {
-    const res = await supabaseSendOtp(email)
+    const res = await supabaseSendOtp(cleanEmail)
     return { ...res, mode: 'email' }
   }
   await wait(SEND_MS, undefined)
@@ -235,9 +291,14 @@ export async function createAccount(details: {
 }
 
 export async function requestPasswordReset(email: string): Promise<{ ok: boolean; mode: 'email' | 'demo'; error?: string }> {
+  const cleanEmail = email.trim().toLowerCase()
+  const check = validateEmailForOtp(cleanEmail)
+  if (!check.ok) {
+    return { ok: false, mode: IS_REAL_AUTH ? 'email' : 'demo', error: check.error || 'Enter a valid email address' }
+  }
   if (IS_REAL_AUTH) {
     // Sends the 8-digit OTP email (uses your Magic link or OTP template) so users reset right inside the app!
-    const res = await supabaseSendOtp(email)
+    const res = await supabaseSendOtp(cleanEmail)
     return { ...res, mode: 'email' }
   }
   await wait(SEND_MS, undefined)
@@ -248,4 +309,4 @@ export async function logOut(): Promise<void> {
   await supabaseSignOut()
 }
 
-export const EMAIL_RULE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+export const EMAIL_RULE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/

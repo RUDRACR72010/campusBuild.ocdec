@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Logo } from '../signup-flow-web/parts'
 import { SKILLS } from '../signup-flow-web/data'
-import { createAccount, IS_REAL_AUTH, logIn, sendCode, verifyCode } from '../signup-flow-web/service'
+import { createAccount, IS_REAL_AUTH, logIn, sendCode, validateEmailForOtp, verifyCode } from '../signup-flow-web/service'
 import { supabaseResetPassword, supabaseSignInWithGitHub, supabaseSignInWithGoogle } from '../lib/supabaseAuth'
 import type { AccountResult } from '../signup-flow-web/useSignupFlow'
 import pCampusMap from '../signup-flow-web/assets/project-campus-map.jpg'
@@ -60,6 +60,11 @@ export function MobileAuth({ onAccount, onOpenDashboard }: MobileAuthProps) {
   const handleSendOtp = async () => {
     if (!name.trim() || !email.trim() || !password) {
       setErr('Enter your name, email, and password.')
+      return
+    }
+    const emailCheck = validateEmailForOtp(email.trim())
+    if (!emailCheck.ok) {
+      setErr(emailCheck.error || 'Enter a valid email address.')
       return
     }
     if (password.length < 8) {
