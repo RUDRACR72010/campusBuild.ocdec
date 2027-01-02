@@ -195,7 +195,7 @@ export function GroupChat({
                 key={i}
                 href={part}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className={`underline font-medium break-all ${isMe ? 'text-[#0284c7]' : 'text-[#2563EB]'}`}
               >
                 {part}
@@ -209,7 +209,7 @@ export function GroupChat({
           <a
             href={firstUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
               isMe
                 ? 'border-emerald-700/15 bg-white/65 hover:bg-white'
@@ -1169,7 +1169,7 @@ export function GroupChat({
                               <a
                                 href={media.url}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 download={media.fileName}
                                 className={`flex items-center gap-3 rounded-xl px-3 py-2.5 min-w-[200px] max-w-[280px] transition ${
                                   m.isMe

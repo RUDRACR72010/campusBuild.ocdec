@@ -15,13 +15,25 @@ function fileToDataUrl(file: File): Promise<string> {
   })
 }
 
+const SAFE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+const BLOCKED_CHAT_EXTENSIONS = new Set(['html', 'htm', 'svg', 'xml', 'js', 'mjs', 'cjs', 'exe', 'bat', 'cmd', 'sh', 'ps1'])
+
+/** Validates chat media/file URLs to prevent javascript:, data:text/html, or SVG XSS. */
+export function isSafeMediaUrl(raw?: string | null): boolean {
+  const url = (raw || '').trim()
+  if (!url) return false
+  if (/^(https?:\/\/|blob:)/i.test(url)) return true
+  if (/^data:(image\/(jpeg|jpg|png|webp|gif)|video\/|audio\/|application\/pdf)[;,]/i.test(url)) return true
+  return false
+}
+
 export async function uploadCampusImage(
   bucket: 'avatars' | 'project-covers',
   file: File,
   userId: string | null,
 ): Promise<{ url: string; mode: 'storage' | 'local'; error?: string }> {
-  if (!file.type.startsWith('image/')) {
-    return { url: '', mode: 'local', error: 'Please choose an image file (PNG, JPG, or WebP).' }
+  if (!SAFE_IMAGE_TYPES.has(file.type.toLowerCase())) {
+    return { url: '', mode: 'local', error: 'Please choose a PNG, JPG, WebP, or GIF image (SVG is blocked for security).' }
   }
   if (file.size > MAX_BYTES) {
     return { url: '', mode: 'local', error: 'Image must be smaller than 5 MB.' }
@@ -104,21 +116,21 @@ export function parseChatMedia(text: string): ParsedChatMedia | null {
     const nl = body.indexOf('\n')
     const url = nl >= 0 ? body.slice(0, nl).trim() : body.trim()
     const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
-    return url ? { kind: 'image', url, caption } : null
+    return isSafeMediaUrl(url) ? { kind: 'image', url, caption } : null
   }
   if (text.startsWith(CHAT_VID_PREFIX)) {
     const body = text.slice(CHAT_VID_PREFIX.length)
     const nl = body.indexOf('\n')
     const url = nl >= 0 ? body.slice(0, nl).trim() : body.trim()
     const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
-    return url ? { kind: 'video', url, caption } : null
+    return isSafeMediaUrl(url) ? { kind: 'video', url, caption } : null
   }
   if (text.startsWith(CHAT_AUD_PREFIX)) {
     const body = text.slice(CHAT_AUD_PREFIX.length)
     const nl = body.indexOf('\n')
     const url = nl >= 0 ? body.slice(0, nl).trim() : body.trim()
     const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
-    return url ? { kind: 'audio', url, caption } : null
+    return isSafeMediaUrl(url) ? { kind: 'audio', url, caption } : null
   }
   if (text.startsWith(CHAT_POLL_PREFIX)) {
     try {
@@ -137,7 +149,7 @@ export function parseChatMedia(text: string): ParsedChatMedia | null {
     const header = nl >= 0 ? body.slice(0, nl) : body
     const caption = nl >= 0 ? body.slice(nl + 1).trim() : ''
     const [url = '', fileName = 'Attachment', sizeLabel = ''] = header.split('|')
-    return url.trim()
+    return isSafeMediaUrl(url.trim())
       ? { kind: 'file', url: url.trim(), fileName: fileName.trim() || 'Attachment', sizeLabel: sizeLabel.trim(), caption }
       : null
   }
@@ -156,6 +168,18 @@ export async function uploadChatMedia(
   mode: 'storage' | 'local'
   error?: string
 }> {
+  const extCheck = file.name.split('.').pop()?.replace(/[^a-z0-9]/gi, '').toLowerCase() || ''
+  if (BLOCKED_CHAT_EXTENSIONS.has(extCheck) || file.type === 'text/html' || file.type === 'image/svg+xml') {
+    return {
+      url: '',
+      kind: 'file',
+      fileName: file.name,
+      sizeLabel: formatFileSize(file.size),
+      mode: 'local',
+      error: 'This file type is blocked for security (no HTML, SVG, scripts, or executables).',
+    }
+  }
+
   const isImage = file.type.startsWith('image/')
   const isVideo = file.type.startsWith('video/')
   const isAudio = file.type.startsWith('audio/')
